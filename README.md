@@ -12,3 +12,14 @@ Run this export from the base workspace to regenerate the active Daybreak 20 mes
 The five concept .blend files are in car-assets/authoring/concepts. Their procedural Blender scripts are in tools/concepts. These concepts are available for authoring.
 
 The projects use an uncompressed Blender 4.3 file with a fresh solid-view workspace. To recover a scene into the same workspace, pass its source and output to `tools/repack_authoring.py` in Blender background mode. `tools/refine_daybreak.py` fits the new bumper covers to an editable Daybreak scene and bakes its runtime GLB.
+
+
+## Fleet geometry
+
+Bake the revised geometry from the calibrated vehicle GLBs in Apex Relay 0.0.6. Use Blender with NumPy and SciPy installed.
+
+```bash
+blender -b --python tools/rework_calibrated_fleet.py -- /path/to/0.0.6/car-assets/assets/vehicles /path/to/revised-vehicles
+```
+
+Generate an editable ground-level Blender scene with `tools/fleet_authoring.py`. Pass the revised GLB and the destination `.blend` path. Its optical locators remain editable with the chassis.

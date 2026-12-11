@@ -693,8 +693,10 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
         const float gain=car.electric?ease(90.f,1000.f,target.rpm)*rf::mix(.14f+.31f*overrun,.66f,power):drivingGain;
         const float amount=audibleRange*unit(car.engineGain)*(i?.51f:1.f)*gain*(cabin?.84f:1.f)*voicing.gain;
         target.engine=spatial(cabin?rf::V3{}:relative,right,i?20.f:29.f,amount);
-        const float drivingCutoff=rf::mix(1750.f+2700.f*overrun+750.f*engineBraking,12000.f,.12f+.88f*power)*
-            voicing.brightness;
+        const float exhaustSpeed=ease(idleRpm*1.35f,idleRpm+4300.f,target.rpm);
+        const float closedExhaust=1550.f+930.f*exhaustSpeed+2400.f*overrun+650.f*engineBraking;
+        const float openExhaust=rf::mix(7550.f,12000.f,exhaustSpeed);
+        const float drivingCutoff=rf::mix(closedExhaust,openExhaust,.09f+.91f*power)*voicing.brightness;
         const float exhaustCutoff=neutralIdle>0.f?rf::mix(drivingCutoff,neutralExhaustCutoff(voicing),neutralIdle):
             drivingCutoff;
         const float cutoff=exhaustCutoff*(cabin?(car.electric?.73f:.55f):1.f)*(1.f-.24f*unit(car.damage));
@@ -737,9 +739,9 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
             const float chargerGain=detail*audibleRange*unit(car.engineGain);
             const float drive=ease(idleRpm*1.04f,idleRpm+1700.f,target.rpm);
             const float whine=std::sqrt(charge)*ease(.035f,.25f,charge)*(.40f+.60f*drive)*(1.f-.48f*shift);
-            // Charge is relative to the installed kit. Low-pressure kits should still be audible.
-            target.charger=spatial(inductionRelative,right,18.f,chargerGain*(cabin?.54f:.45f)*whine);
-            target.bypass=spatial(inductionRelative,right,20.f,chargerGain*(cabin?.20f:.26f)*control.bypass);
+            // Keep the compressor behind the exhaust while preserving pressure changes and shift vents.
+            target.charger=spatial(inductionRelative,right,18.f,chargerGain*(cabin?.18f:.15f)*whine);
+            target.bypass=spatial(inductionRelative,right,20.f,chargerGain*(cabin?.085f:.115f)*control.bypass);
             target.chargerHz=rf::clamp(target.rpm*.215f*target.doppler,120.f,float(rate_)*.14f);
         } else {
             control.pressureBar=control.bypass=0.f;
@@ -1099,7 +1101,7 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
             const float air=voice.airFast-voice.airSlow;
             const float phase=voice.chargerPhase+.014f*voice.combustionDrift;
             const float whine=.62f*waveSample(waves.sine,phase)+
-                .24f*waveSample(waves.sine,2.f*phase+.17f)+.10f*waveSample(waves.sine,3.f*phase+.34f);
+                .135f*waveSample(waves.sine,2.f*phase+.17f)+.034f*waveSample(waves.sine,3.f*phase+.34f);
             add(output,whine+.30f*air,voice.chargerGain);
             add(output,air,voice.bypassGain);
         }

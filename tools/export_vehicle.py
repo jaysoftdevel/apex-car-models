@@ -11,6 +11,7 @@ import sys
 
 import bpy
 import numpy as np
+from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from export_gtr import BATCH_TRIANGLES, extract
@@ -239,6 +240,16 @@ def export(path):
             translation=pivots[group].tolist() if group in pivots else None
             glb.mesh(f"LOD{lod}/{group}",primitives,translation)
         print(f"{scene.name} LOD{lod}: {count:,} triangles, {len(meshes)} groups",flush=True)
+    # Convert the complete locator basis back to chassis coordinates.
+    axis=Matrix(((1.,0.,0.,0.),(0.,0.,1.,-ride),(0.,-1.,0.,0.),(0.,0.,0.,1.)))
+    for obj in scene.objects:
+        if obj.type!="EMPTY" or not obj.get("relay_optic"):
+            continue
+        matrix=axis@obj.matrix_world
+        for lod in range(3):
+            glb.document["scenes"][0]["nodes"].append(len(glb.document["nodes"]))
+            glb.document["nodes"].append({"name":f"Optics/{lod}/{obj['relay_optic']}",
+                "matrix":[matrix[row][column] for column in range(4) for row in range(4)]})
     glb.save(path)
     print(f"{path.name}: {path.stat().st_size/2**20:.1f} MiB",flush=True)
 

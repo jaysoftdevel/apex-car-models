@@ -56,85 +56,89 @@ def resonance(freq,center,q):
     return 1./(1.-unit**2+1j*unit/q)
 
 
+def deposit(buffer, samples, amplitude):
+    index=np.floor(samples).astype(int)
+    fraction=samples-index
+    np.add.at(buffer,index%buffer.size,amplitude*(1.-fraction))
+    np.add.at(buffer,(index+1)%buffer.size,amplitude*fraction)
+
+
 def pulse_train(engine,rpm,load,seed):
-    """Repeat an integer number of complete four-stroke sequences with continuous phases."""
+    """Build a periodic exhaust and intake response over whole four-stroke sequences."""
     hz=rpm/120.
     cycles=max(18,round(hz*1.35))
     count=round(RATE*cycles/hz)
     freq=np.fft.rfftfreq(count,1./RATE)
     frame=np.arange(count,dtype=np.float64)
     cycle=frame*(cycles/count)
-    phase=cycle%1.
+    phase=2*pi*freq
     rng=np.random.default_rng(seed)
     pressure=np.zeros((2,count),np.float64)
+    intake_pressure=np.zeros(count)
     layout=BANKS[engine.layout]
-    per_cyl=.77+.23*(engine.litres/engine.cylinders)/.62
-    hot=rpm/engine.max_rpm
-    idle=max(0.,1.-(rpm-engine.idle)/680.)
-    cycle_idx=np.arange(cycles,dtype=np.float64)
+    per_cyl=(engine.litres/engine.cylinders)**.55
+    speed=rpm/engine.max_rpm
+    idle=max(0.,1.-(rpm-engine.idle)/710.)
+    turns=np.arange(cycles,dtype=np.float64)
+    # Share timing and voicing between RPM anchors so the in-game sampler can crossfade them.
+    cylinder_setup=np.random.default_rng(1089+round(engine.litres*200)+engine.cylinders)
     for cylinder in range(engine.cylinders):
         bank=layout[cylinder]
-        outlet=engine.header*(.76+bank*.67+.052*cylinder)
-        stagger=.0037*sin_cylinder(cylinder,engine.cylinders) if engine.layout=="v10" else 0.
-        seats=(cycle_idx+cylinder/engine.cylinders+stagger)*count/cycles+RATE*outlet
-        offset=rng.uniform(-.027,.023)
-        wobble=1.+(.016+.044*idle)*np.sin(2*pi*cycle_idx*3./cycles+cylinder*.31)
-        tail=1.-.093*(bank==1)*idle+.046*(cylinder%3-1)
+        runner=engine.header*(.84+.23*bank+cylinder_setup.uniform(-.13,.14))
+        cylinder_level=cylinder_setup.uniform(.91,1.10)
+        wavering=.0022*idle*np.sin(2*pi*2.*turns/cycles+.55*cylinder)
+        unevenness=.004*np.sin(2*pi*cylinder/engine.cylinders) if engine.layout=="v10" else 0.
+        firing=turns+cylinder/engine.cylinders+wavering+unevenness
+        pressure_ripple=1.+(.016+.046*idle)*np.sin(2*pi*3.*turns/cycles+.27*cylinder)
+        amplitude=per_cyl*cylinder_level*pressure_ripple
         if engine.layout=="cross":
-            tail*=1.+.12*idle*(1. if cylinder in (1,5,7) else -.65)
-        amplitude=tail*per_cyl*wobble*(1.+offset)
-        index=np.floor(seats).astype(int)
-        frac=seats-index
-        np.add.at(pressure[bank],index%count,amplitude*(1.-frac))
-        np.add.at(pressure[bank],(index+1)%count,amplitude*frac)
-    df=engine.litres
-    value=0.
+            amplitude*=1.+.15*idle*(1. if cylinder in (1,5,7) else -.70)
+        # Exhaust blowdown follows ignition; intake valve opening belongs to the previous stroke.
+        deposit(pressure[bank],(firing+.19)*count/cycles+RATE*runner,amplitude)
+        deposit(intake_pressure,(firing-.49)*count/cycles,amplitude)
+
+    displacement=engine.litres
+    value=np.zeros(freq.size,dtype=np.complex128)
+    highpass=1.-np.exp(-(freq/22.)**2)
     for bank,events in enumerate(pressure):
         impulses=np.fft.rfft(events)
-        frequency=freq*(1.+.023*bank)
-        primary=70.+31.*(1.-min(1.,df/5.7))
-        body=.76+.12*df
-        quarter=1./max(.0001,engine.header*2.35)
-        doubled=2*quarter+33*bank
-        fundamental=.57*resonance(frequency,primary,1.08)+.19*resonance(frequency,quarter,1.26)
-        exhaust=body*fundamental+.21*resonance(frequency,doubled,.85)
-        exhaust+=.14*resonance(frequency,440.+engine.cylinders*24.,.96)
-        edge=1./(1.+(frequency/(620.+960.*load+800.*hot))**2)
-        impulse_shape=(1.-np.exp(-2j*pi*freq*(.00036+.00022*(1.-load))))/(1.+(.0011+.00042*(1.-hot))*2j*pi*freq)**2
-        highpass=1.-np.exp(-(.044*freq)**2)
-        value=value+impulses*(exhaust*(1.-.25*engine.muffler)+.18*load)*impulse_shape*edge*highpass
+        frequency=freq*(1.+.049*bank)
+        chamber=77.+26.*(1.-min(1.,displacement/5.7))
+        quarter=1./(4.*engine.header)
+        chamber_response=(.48+.075*displacement)*resonance(frequency,chamber,1.13)
+        collector=.22*resonance(frequency,quarter,1.17)+.18*resonance(frequency,quarter*2.7,.76)
+        pipe=.13*resonance(frequency,420.+34.*engine.cylinders,.82)
+        # A rarefaction follows the positive pressure pulse. Its longer tail
+        # and the muffler attenuate isolated clicks without flattening the firing cadence.
+        pulse=(1.-np.exp(-1j*phase*(.00125-.00059*load)))/(1.+1j*phase*(.00068+.00045*(1.-load)))**2
+        muffler=1./(1.+(frequency/(530.+1250.*load+800.*speed-210.*engine.muffler))**2)
+        crossover=.16 if engine.layout=="cross" else .09
+        reflection=1.+crossover*np.exp(-1j*phase*engine.header*(1.26+.26*bank))
+        value+=impulses*(chamber_response+collector+pipe+.067+.18*load)*pulse*muffler*reflection*highpass
     exhaust=np.fft.irfft(value,n=count)
     exhaust/=max(1e-8,np.sqrt(np.mean(exhaust**2)))
-    intake_phase=2*pi*cycle*engine.cylinders
-    mechanical=np.sin(intake_phase+.25)*.21+np.sin(2*intake_phase+.44)*.14
-    mechanical+=np.sin(3*intake_phase+.68)*.040*hot
-    induction=.20*np.sin(intake_phase+(.42 if engine.layout=="v10" else .18))*(.21+.79*load)
-    induction+=.12*np.sin(intake_phase*.5+.31)*load
+
+    inlet_shape=resonance(freq,178.+24.*engine.cylinders,.91)+.37*resonance(freq,790.+240.*speed,.94)
+    inlet_shape*=1.-np.exp(-(freq/63.)**2)
+    intake=np.fft.irfft(np.fft.rfft(intake_pressure)*inlet_shape,n=count)
+    intake/=max(1e-8,np.sqrt(np.mean(intake**2)))
     noise=np.fft.rfft(rng.normal(0.,1.,count))
-    breath=np.fft.irfft(noise*(freq/(freq+180.))*np.exp(-(freq/(880.+1340*hot))**2),n=count)
-    breath/=max(1.e-8,np.sqrt(np.mean(breath**2)))
-    envelope=.34+.66*np.square(.5+.5*np.cos(intake_phase-.57))
-    smooth_fuel=.021+.032*load+.008*hot
-    raw=(.88+.09*df)*exhaust+(.31+.39*load)*mechanical+induction+smooth_fuel*breath*envelope
+    breath=np.fft.irfft(noise*(freq/(freq+240.))*np.exp(-(freq/(990.+1600.*speed))**2),n=count)
+    breath/=max(1e-8,np.sqrt(np.mean(breath**2)))
+    firing_phase=2*pi*cycle*engine.cylinders
+    air_envelope=.52+.48*np.square(.5+.5*np.cos(firing_phase-.57))
+    body_warmth=.79+.11*displacement
+    raw=body_warmth*exhaust+(.025+.20*load)*intake+(.027+.041*load)*breath*air_envelope
     if engine.turbo and load>.37:
         spool=round((535.+rpm*.213)*count/RATE)
-        raw+=.043*hot*hot*(.82+.18*np.sin(tau_cycles(cycle,1/cycles)))*np.sin(2*pi*spool*frame/count)
-    # Continuous piston-order layers converge towards the same phase at neighbouring rev anchors.
-    # A displacement-dependent target gives large engines more physical low-frequency pressure.
-    target=.106+.041*load+.013*min(df,6.0)+.024*hot
-    if rpm==engine.idle:target*=.84+.06*df
-    output=np.tanh(raw * target)
+        raw+=.023*speed**2*(.86+.14*np.sin(2*pi*frame/count))*np.sin(2*pi*spool*frame/count)
+
+    target=.112+.052*load+.011*min(displacement,6.0)+.017*speed
+    if rpm==engine.idle:
+        target*=.88+.044*displacement
+    output=np.tanh(raw*target)
     output-=output.mean()
     return output
-
-
-def sin_cylinder(index,count):
-    from math import sin
-    return sin(2*pi*index/count)
-
-
-def tau_cycles(cycles,scale):
-    return 2*pi*cycles*scale
 
 
 def bake(engine,folder,index):

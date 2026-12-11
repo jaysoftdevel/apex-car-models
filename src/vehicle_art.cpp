@@ -25,12 +25,11 @@ constexpr std::array panelNames{
 };
 struct ArtProfile {
     std::string_view deferred;
-    V3 headlamp, taillamp, reverseLamp, driverEye;
+    V3 driverEye;
     Color headlightTint;
     float speedometerTop=160.f*.44704f;
 };
-constexpr auto profile=ArtProfile{"LOD0/",{0.57f,0.137f,2.09f},{0.664f,0.192f,-2.163f},
-        {0.483f,0.152f,-2.161f},{0.358f,0.521f,-0.235f},{1.f,0.91f,0.76f,1.f},220.f / 3.6f};
+constexpr auto profile=ArtProfile{"LOD0/",{0.358f,0.521f,-0.235f},{1.f,0.91f,0.76f,1.f},220.f / 3.6f};
 jsd::SceneAsset loadVehicleAsset(CarClass car) {
     if (!playableCar(car)) throw std::invalid_argument("The requested vehicle is not in the active fleet");
     const auto path=rf::executableDirectory()/"assets"/"vehicles"/(std::string(vehicleAssetStem(car))+".glb");
@@ -39,30 +38,6 @@ jsd::SceneAsset loadVehicleAsset(CarClass car) {
 V3 attachment(CarClass car,V3 position) {
     position.z-=carSpec(car).massCenter();
     return position;
-}
-std::array<std::optional<V3>,4> signalMounts(const jsd::SceneAsset& asset,CarClass car) {
-    constexpr std::array<std::string_view,4> names{
-        "LOD0/signal_front_neg","LOD0/signal_front_pos","LOD0/signal_rear_neg","LOD0/signal_rear_pos"};
-    std::array<std::optional<V3>,4> mounts{};
-    const auto transforms=jsd::sampleAnimation(asset,-1,0.f);
-    for (std::size_t node=0;node<asset.nodes.size();++node) {
-        const auto found=std::ranges::find(names,asset.nodes[node].name);
-        if (found==names.end()) continue;
-        V3 sum{};
-        std::size_t count=0;
-        for (const int index:asset.nodes[node].meshes) {
-            for (const auto& vertex:asset.meshes.at(std::size_t(index)).vertices) {
-                sum+=rf::transformPoint(transforms[node],vertex.p);
-                ++count;
-            }
-        }
-        if (count) mounts[std::size_t(found-names.begin())]=attachment(car,sum*(1.f/float(count)));
-    }
-    return mounts;
-}
-V3 lamp(CarClass car,V3 position,unsigned side) {
-    if (!side) position.x=-position.x;
-    return attachment(car,position);
 }
 Mat4 turn(V3 axis,float angle) {
     const auto v=axis*std::sin(angle*.5f);
@@ -93,7 +68,7 @@ std::span<const gfx::SurfaceMark> visualMarks(std::span<const PanelScar> scars,S
 }
 
 bool brittleSurface(const gfx::Material& material,std::string_view name) {
-    return material.glassIOR>0.f || name=="Window" || name.ends_with("lens");
+    return material.glassIOR>0.f || name=="Window" || name.ends_with("lens") || name.ends_with("cover");
 }
 
 }
@@ -104,7 +79,7 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car)
 VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asset)
     : renderer_(renderer),car_(car),fitment_(car,asset),
       windshieldCorners_(scene_detail::frontGlassCorners(asset,carSpec(car).massCenter())),
-      signals_(signalMounts(asset,car)),
+      lamps_(readVehicleLamps(asset,carSpec(car).massCenter())),
       model_(renderer,std::move(asset),profile.deferred,jsd::RigidTextureStorage::Compressed) {
     std::unordered_map<std::string,uint32_t> ids;
     std::array<std::array<bool,5>,3> core{};
@@ -206,18 +181,17 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         material.glassIOR=front?1.52f:1.50f;
         material.grazingOpacity=.06f;
         material.probeReflectionsOnly=true;
-    } else if (name=="Head reflector") {
-        material.metallic=.96f;
-        material.roughness=.175f;
+    } else if (name=="Head projector") {
+        material.roughness=.19f;
         const auto lamp=headlightTint();
         const float intensity=5.8f*look.headlight*lampOutput;
         material.emissive={intensity*lamp.r,intensity*lamp.g,intensity*lamp.b,1};
-    } else if (name=="Head lens" || name=="Fluted lens") {
+    } else if (name=="Head cover") {
         const auto lamp=headlightTint();
         // The cover scatters a small amount of light. The projector and DRLs feed HDR bloom.
-        const float intensity=(name=="Head lens"?.14f:.08f)*look.headlight*lampOutput;
+        const float intensity=.095f*look.headlight*lampOutput;
         material.emissive={intensity*lamp.r,intensity*lamp.g,intensity*lamp.b,1};
-        material.roughness=std::max(.108f,material.roughness)+(1.f-lampOutput)*.26f;
+        material.roughness=std::max(.093f,material.roughness)+(1.f-lampOutput)*.26f;
         material.probeReflectionsOnly=true;
         if (material.alphaMode==gfx::AlphaMode::Blend) {
             material.glassIOR=1.49f;
@@ -253,7 +227,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         material.dust=look.dirt*(rotor?.17f:.24f);
         material.wetness=look.wetness*.16f;
     }
-    if (name=="Tail lens" || name=="Stop lens" || name=="Tail glass" || name=="Fluted tail glass") {
+    if (name=="Tail lens" || name=="Tail cover") {
         material.thinTransmission=.62f*lampOutput;
         material.subsurfaceRadius=.009f;
         material.subsurfaceColor={1.f,.11f,.039f,1.f};
@@ -266,11 +240,11 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     return material;
 }
 
-void VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std::span<const Wheel> wheels,float distance,
+unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std::span<const Wheel> wheels,float distance,
                       uint64_t objectId,bool priority,unsigned detail) {
     const auto& car=carSpec(car_);
     const int textureEdge=priority?4096:distance<30.f?1024:distance<70.f?512:256;
-    model_.requestTextures(textureEdge,distance*(priority?.30f:1.f));
+    if (requestedLook.drawInCamera) model_.requestTextures(textureEdge,distance*(priority?.30f:1.f));
     auto look=requestedLook;
     look.paint=paintColor(look.style.paint,look.paint);
     const auto chassis=pose*rf::compose({0,0,-car.massCenter()});
@@ -314,7 +288,7 @@ void VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std::spa
     constexpr unsigned lampFirst=unsigned(CrashPart::LeftHeadlight);
     std::array<float,4> lamps{1.f,1.f,1.f,1.f};
     if (look.damage) {
-        for (unsigned i=0;i<lamps.size();++i) lamps[i]=lampOutput(*look.damage,i%2,i<2);
+        for (unsigned i=0;i<lamps.size();++i) lamps[i]=lampOutput(*look.damage,i%2,i<2,lod);
     }
     constexpr std::array<unsigned,10> numeralSegments{0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
     constexpr std::array<unsigned,3> digitPlace{100,10,1};
@@ -358,6 +332,7 @@ void VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std::spa
         draw.surfaceDamage={partDamage,partDamage.value!=0u && brittleSurface(draw.material,part.gpu->materialName)};
         renderer_.submit(draw);
     }
+    return lod;
 }
 
 void VehicleArt::preloadParked(float distance,unsigned detail) {
@@ -401,34 +376,6 @@ void VehicleArt::fragment(const Mat4& pose,CrashPart panel,V3 pivot,std::span<co
     }
 }
 
-V3 VehicleArt::headlamp(unsigned side) const {
-    const auto& housing=fitment_.bounds(side?CrashPart::RightHeadlight:CrashPart::LeftHeadlight);
-    if (!housing.valid) {
-        if (car_==productionCar) return lamp(car_,profile.headlamp,side);
-        const auto& spec=carSpec(car_);
-        return lamp(car_,{spec.width*.36f,spec.height*.48f-spec.ride,spec.length*.46f},side);
-    }
-    auto point=(housing.min+housing.max)*.5f;
-    point.z=housing.max.z;
-    return attachment(car_,point);
-}
-V3 VehicleArt::taillamp(unsigned side) const {
-    const auto& housing=fitment_.bounds(side?CrashPart::RightTaillight:CrashPart::LeftTaillight);
-    if (!housing.valid) {
-        if (car_==productionCar) return lamp(car_,profile.taillamp,side);
-        const auto& spec=carSpec(car_);
-        return lamp(car_,{spec.width*.35f,spec.height*.51f-spec.ride,-spec.length*.46f},side);
-    }
-    auto point=(housing.min+housing.max)*.5f;
-    point.z=housing.min.z;
-    return attachment(car_,point);
-}
-V3 VehicleArt::reverseLamp(unsigned side) const {
-    return taillamp(side)+V3{0.f,-.017f,-.004f};
-}
-std::optional<V3> VehicleArt::signalLamp(unsigned side,bool front) const {
-    return signals_[side+(front?0u:2u)];
-}
 V3 VehicleArt::driverEye() const {
     if (car_==productionCar) return attachment(car_,profile.driverEye);
     const auto& spec=carSpec(car_);
@@ -450,11 +397,11 @@ Color VehicleArt::headlightTint() const {
         return profile.headlightTint;
     return {.86f,.94f,1.f,1.f};
 }
-float VehicleArt::lampOutput(const Damage& damage,unsigned side,bool front) const {
+float VehicleArt::lampOutput(const Damage& damage,unsigned side,bool front,unsigned level) const {
     const auto panel=static_cast<CrashPart>(unsigned(front?CrashPart::LeftHeadlight:CrashPart::LeftTaillight)+side);
     if (damage.missing(panel)) return 0.f;
     if (!damage.scarCount) return 1.f;
-    auto lens=front?headlamp(side):taillamp(side);
+    auto lens=lamp(front?VehicleLampKind::Head:VehicleLampKind::Tail,side,level).position;
     lens.z+=carSpec(car_).massCenter();
     const float strain=rf::length(damage.dentAt(lens,.23f));
     return 1.f-.92f*rf::clamp((strain-.019f)*8.7f);
