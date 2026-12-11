@@ -1,0 +1,548 @@
+[
+  {
+    "slug": "foundry-rook",
+    "length": 4.75996,
+    "width": 1.82372,
+    "height": 1.28016,
+    "wheelbase": 2.7432,
+    "overhang": 0.98806,
+    "ride": 0.54,
+    "track": [
+      1.5113,
+      1.5113
+    ],
+    "radius": [
+      0.333,
+      0.333
+    ],
+    "tread": [
+      0.218,
+      0.218
+    ],
+    "paint": [
+      0.72,
+      0.255,
+      0.027
+    ]
+  },
+  {
+    "slug": "nightshift-coil",
+    "length": 4.681,
+    "width": 1.895,
+    "height": 1.3767,
+    "wheelbase": 2.78,
+    "overhang": 0.96,
+    "ride": 0.5,
+    "track": [
+      1.6002,
+      1.6002
+    ],
+    "radius": [
+      0.356,
+      0.354
+    ],
+    "tread": [
+      0.255,
+      0.285
+    ],
+    "paint": [
+      0.105,
+      0.122,
+      0.154
+    ]
+  },
+  {
+    "slug": "ironwake-62",
+    "length": 5.018,
+    "width": 1.923,
+    "height": 1.416,
+    "wheelbase": 2.951,
+    "overhang": 0.97,
+    "ride": 0.546,
+    "track": [
+      1.625,
+      1.618
+    ],
+    "radius": [
+      0.364,
+      0.364
+    ],
+    "tread": [
+      0.275,
+      0.275
+    ],
+    "paint": [
+      0.255,
+      0.61,
+      0.032
+    ]
+  },
+  {
+    "slug": "rivet-h6",
+    "length": 4.47,
+    "width": 1.939,
+    "height": 1.215,
+    "wheelbase": 2.63,
+    "overhang": 0.957,
+    "ride": 0.465,
+    "track": [
+      1.655,
+      1.618
+    ],
+    "radius": [
+      0.327,
+      0.3455
+    ],
+    "tread": [
+      0.245,
+      0.305
+    ],
+    "paint": [
+      0.53,
+      0.02,
+      0.03
+    ]
+  },
+  {
+    "slug": "blackcap-w",
+    "length": 4.773,
+    "width": 2.038,
+    "height": 1.212,
+    "wheelbase": 2.711,
+    "overhang": 0.956,
+    "ride": 0.5,
+    "track": [
+      1.749,
+      1.662
+    ],
+    "radius": [
+      0.3395,
+      0.35545
+    ],
+    "tread": [
+      0.285,
+      0.355
+    ],
+    "paint": [
+      0.865,
+      0.078,
+      0.012
+    ]
+  },
+  {
+    "slug": "switchyard-five",
+    "length": 4.201,
+    "width": 1.832,
+    "height": 1.344,
+    "wheelbase": 2.505,
+    "overhang": 0.894,
+    "ride": 0.54,
+    "track": [
+      1.564,
+      1.543
+    ],
+    "radius": [
+      0.3305,
+      0.3305
+    ],
+    "tread": [
+      0.255,
+      0.255
+    ],
+    "paint": [
+      0.016,
+      0.145,
+      0.39
+    ]
+  },
+  {
+    "slug": "cinderwake-v8",
+    "length": 4.492,
+    "width": 1.877,
+    "height": 1.239,
+    "wheelbase": 2.71,
+    "overhang": 0.897,
+    "ride": 0.52,
+    "track": [
+      1.6,
+      1.568
+    ],
+    "radius": [
+      0.32705,
+      0.3395
+    ],
+    "tread": [
+      0.245,
+      0.285
+    ],
+    "paint": [
+      0.028,
+      0.112,
+      0.06
+    ]
+  },
+  {
+    "slug": "breakwater-six",
+    "length": 4.379,
+    "width": 1.854,
+    "height": 1.292,
+    "wheelbase": 2.47,
+    "overhang": 0.958,
+    "ride": 0.52,
+    "track": [
+      1.595,
+      1.59
+    ],
+    "radius": [
+      0.33055,
+      0.33755
+    ],
+    "tread": [
+      0.255,
+      0.275
+    ],
+    "paint": [
+      0.78,
+      0.81,
+      0.84
+    ]
+  },
+  {
+    "slug": "flint-35",
+    "length": 4.31,
+    "width": 1.815,
+    "height": 1.318,
+    "wheelbase": 2.65,
+    "overhang": 0.83,
+    "ride": 0.534,
+    "track": [
+      1.535,
+      1.545
+    ],
+    "radius": [
+      0.32985,
+      0.33885
+    ],
+    "tread": [
+      0.225,
+      0.245
+    ],
+    "paint": [
+      0.61,
+      0.171,
+      0.041
+    ]
+  },
+  {
+    "slug": "gritline-16",
+    "length": 4.0,
+    "width": 1.69,
+    "height": 1.434,
+    "wheelbase": 2.49,
+    "overhang": 0.755,
+    "ride": 0.563,
+    "track": [
+      1.418,
+      1.418
+    ],
+    "radius": [
+      0.287,
+      0.287
+    ],
+    "tread": [
+      0.185,
+      0.185
+    ],
+    "paint": [
+      0.482,
+      0.029,
+      0.066
+    ]
+  },
+  {
+    "slug": "overpass-eight",
+    "length": 5.008,
+    "width": 1.951,
+    "height": 1.427,
+    "wheelbase": 2.93,
+    "overhang": 1.039,
+    "ride": 0.581,
+    "track": [
+      1.668,
+      1.65
+    ],
+    "radius": [
+      0.36295,
+      0.36295
+    ],
+    "tread": [
+      0.275,
+      0.275
+    ],
+    "paint": [
+      0.061,
+      0.193,
+      0.341
+    ]
+  },
+  {
+    "slug": "daybreak-20",
+    "length": 4.46,
+    "width": 1.709,
+    "height": 1.295,
+    "wheelbase": 2.565,
+    "overhang": 0.9475,
+    "ride": 0.512,
+    "track": [
+      1.48,
+      1.47
+    ],
+    "radius": [
+      0.2932,
+      0.2932
+    ],
+    "tread": [
+      0.195,
+      0.195
+    ],
+    "paint": [
+      0.149,
+      0.222,
+      0.326
+    ]
+  },
+  {
+    "slug": "ashline-18",
+    "length": 4.53,
+    "width": 1.7,
+    "height": 1.465,
+    "wheelbase": 2.6,
+    "overhang": 0.965,
+    "ride": 0.549,
+    "track": [
+      1.48,
+      1.46
+    ],
+    "radius": [
+      0.306,
+      0.306
+    ],
+    "tread": [
+      0.195,
+      0.195
+    ],
+    "paint": [
+      0.338,
+      0.386,
+      0.421
+    ]
+  },
+  {
+    "slug": "spurline-t",
+    "length": 4.557,
+    "width": 1.877,
+    "height": 1.435,
+    "wheelbase": 2.7,
+    "overhang": 0.9285,
+    "ride": 0.527,
+    "track": [
+      1.6,
+      1.593
+    ],
+    "radius": [
+      0.3275,
+      0.3275
+    ],
+    "tread": [
+      0.245,
+      0.245
+    ],
+    "paint": [
+      0.829,
+      0.817,
+      0.774
+    ]
+  },
+  {
+    "slug": "aftline-six",
+    "length": 4.43,
+    "width": 1.77,
+    "height": 1.305,
+    "wheelbase": 2.35,
+    "overhang": 1.04,
+    "ride": 0.512,
+    "track": [
+      1.465,
+      1.5
+    ],
+    "radius": [
+      0.3184,
+      0.3179
+    ],
+    "tread": [
+      0.205,
+      0.255
+    ],
+    "paint": [
+      0.156,
+      0.098,
+      0.048
+    ]
+  },
+  {
+    "slug": "weir-s6",
+    "length": 4.6,
+    "width": 1.902,
+    "height": 1.36,
+    "wheelbase": 2.665,
+    "overhang": 0.9675,
+    "ride": 0.503,
+    "track": [
+      1.57,
+      1.565
+    ],
+    "radius": [
+      0.327,
+      0.327
+    ],
+    "tread": [
+      0.255,
+      0.255
+    ],
+    "paint": [
+      0.063,
+      0.241,
+      0.598
+    ]
+  },
+  {
+    "slug": "glassline-e",
+    "length": 4.97,
+    "width": 1.964,
+    "height": 1.445,
+    "wheelbase": 2.96,
+    "overhang": 0.929,
+    "ride": 0.505,
+    "track": [
+      1.662,
+      1.7
+    ],
+    "radius": [
+      0.35155,
+      0.35155
+    ],
+    "tread": [
+      0.245,
+      0.245
+    ],
+    "paint": [
+      0.719,
+      0.748,
+      0.782
+    ]
+  },
+  {
+    "slug": "lockgate-v6",
+    "length": 4.525,
+    "width": 1.8,
+    "height": 1.255,
+    "wheelbase": 2.57,
+    "overhang": 0.973,
+    "ride": 0.471,
+    "track": [
+      1.495,
+      1.535
+    ],
+    "radius": [
+      0.3157,
+      0.3157
+    ],
+    "tread": [
+      0.225,
+      0.225
+    ],
+    "paint": [
+      0.361,
+      0.034,
+      0.058
+    ]
+  },
+  {
+    "slug": "moraine-f6",
+    "length": 4.456,
+    "width": 1.801,
+    "height": 1.269,
+    "wheelbase": 2.484,
+    "overhang": 0.974,
+    "ride": 0.489,
+    "track": [
+      1.538,
+      1.534
+    ],
+    "radius": [
+      0.33975,
+      0.3425
+    ],
+    "tread": [
+      0.245,
+      0.295
+    ],
+    "paint": [
+      0.805,
+      0.51,
+      0.02
+    ]
+  },
+  {
+    "slug": "forgecrest-40",
+    "length": 4.551,
+    "width": 2.007,
+    "height": 1.284,
+    "wheelbase": 2.63,
+    "overhang": 0.905,
+    "ride": 0.483,
+    "track": [
+      1.693,
+      1.683
+    ],
+    "radius": [
+      0.33755,
+      0.3515
+    ],
+    "tread": [
+      0.275,
+      0.325
+    ],
+    "paint": [
+      0.142,
+      0.356,
+      0.056
+    ]
+  },
+  {
+    "slug": "slipwater-six",
+    "length": 4.515,
+    "width": 1.81,
+    "height": 1.275,
+    "wheelbase": 2.55,
+    "overhang": 0.95,
+    "ride": 0.477,
+    "track": [
+      1.52,
+      1.525
+    ],
+    "radius": [
+      0.32165,
+      0.3179
+    ],
+    "tread": [
+      0.235,
+      0.255
+    ],
+    "paint": [
+      0.068,
+      0.117,
+      0.174
+    ]
+  }
+]

@@ -1,0 +1,74 @@
+#pragma once
+
+#include "vehicle.hpp"
+#include "vehicle_fitment.hpp"
+#include <jsd/assets.hpp>
+#include <memory>
+#include <optional>
+#include <span>
+
+namespace relay {
+namespace gfx = rf::gfx;
+
+struct VehicleLook {
+    Color paint;
+    BodyStyle style{};
+    const Damage* damage{};
+    float headlight{}, brake{}, wetness{}, dirt{}, steering{};
+    bool reverse{};
+    float speed{}, rpm{}, spoilerDeployment{};
+    bool drawInCamera=true;
+    unsigned indicators{};
+};
+
+class VehicleArt {
+public:
+    VehicleArt(gfx::Renderer&,CarClass);
+    ~VehicleArt();
+    CarClass model() const { return car_; }
+    const VehicleFitment& fitment() const { return fitment_; }
+    void draw(const Mat4& pose,const VehicleLook&,std::span<const Wheel> wheels,float distance,
+              uint64_t objectId,bool priority,unsigned detail=2);
+    void fragment(const Mat4& pose,CrashPart,V3 pivot,std::span<const PanelScar>,Color,const BodyStyle&,uint64_t objectId);
+    void preloadParked(float distance,unsigned detail);
+    void park(float distance,const VehicleLook&,float rideOffset=0.f,unsigned detail=2);
+
+    // In chassis coordinates, relative to the physics origin.
+    V3 headlamp(unsigned side) const;
+    V3 taillamp(unsigned side) const;
+    V3 reverseLamp(unsigned side) const;
+    std::optional<V3> signalLamp(unsigned side,bool front) const;
+    V3 driverEye() const;
+    const std::optional<std::array<V3,4>>& windshieldCorners() const { return windshieldCorners_; }
+    V3 deformedPoint(const Damage&,V3 chassisPoint) const;
+    const std::optional<Mat4>& driverSteeringWheel() const { return driverSteeringWheel_; }
+    static float steeringWheelAngle(float steering) { return -steering*5.2f; }
+    Color headlightTint() const;
+    float lampOutput(const Damage&,unsigned side,bool front) const;
+
+private:
+    VehicleArt(gfx::Renderer&,CarClass,jsd::SceneAsset);
+    struct Part {
+        const jsd::RigidModelPart* gpu{};
+        CrashPart panel=CrashPart::Count;
+        int corner=-1;
+        bool rotates{};
+        int speedPlace=-1;
+        unsigned speedSegment{};
+        uint32_t id{};
+        std::optional<unsigned> damageSpace;
+    };
+    gfx::Material finish(const Part&,const VehicleLook&,float lampOutput=1.f) const;
+    gfx::SurfaceDamageId damageMarks(std::span<const gfx::SurfaceMark>,unsigned space) const;
+    gfx::SurfaceDamageId partMarks(const Part&,std::span<const gfx::SurfaceMark>,std::span<gfx::SurfaceDamageId>) const;
+    gfx::Renderer& renderer_;
+    CarClass car_;
+    VehicleFitment fitment_;
+    std::optional<std::array<V3,4>> windshieldCorners_;
+    std::array<std::optional<V3>,4> signals_;
+    jsd::GpuRigidModel model_;
+    std::array<std::vector<Part>,3> lods_;
+    std::vector<Mat4> chassisToPart_{Mat4::identity()};
+    std::optional<Mat4> driverSteeringWheel_;
+};
+}

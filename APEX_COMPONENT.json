@@ -1,0 +1,5 @@
+{
+  "component": "apex-car-models",
+  "version": "0.0.1",
+  "description": "Vehicle physics, drivetrain, model loading, sound processing and authoring tools"
+}

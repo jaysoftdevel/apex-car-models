@@ -1,0 +1,234 @@
+#include "vehicle.hpp"
+#include "vehicle/calibration.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace relay {
+
+using namespace vehicle_detail;
+
+float PanelScar::visualCrush() const {
+    return smoothStep(.045f,.22f,rf::length(offset));
+}
+
+void Damage::addScar(PanelScar scar) {
+    const auto weight=[](const PanelScar& mark) { return rf::length(mark.offset)*3.4f+mark.abrasion*.48f; };
+    const float hitDepth=rf::length(scar.offset);
+    unsigned weakest=0;
+    for (unsigned i=0;i<scarCount;++i) {
+        auto& mark=scars[i];
+        const auto d=mark.center-scar.center;
+        const float reach=.46f*std::max(mark.radius,scar.radius);
+        const float oldDepth=rf::length(mark.offset);
+        const bool twoScratches=std::max(oldDepth,hitDepth)<.025f;
+        const bool sameStroke=std::abs(rf::dot(mark.travel,scar.travel))>.72f;
+        if (rf::dot(d,d)<reach*reach && rf::dot(mark.offset,scar.offset)>.61f*oldDepth*hitDepth &&
+            (!twoScratches || sameStroke)) {
+            const float radius=std::max(mark.radius,scar.radius);
+            const float peak=std::max(oldDepth,hitDepth);
+            const float plasticLimit=radius*.46f;
+            const float compression=.70f*std::min(oldDepth,hitDepth)*rf::clamp(hitDepth/.11f);
+            const float depth=peak+compression*rf::clamp(1.f-peak/plasticLimit);
+            if (twoScratches) {
+                // Tile adjoining streaks across a scrape without deepening the sheet metal.
+                const float advance=std::abs(rf::dot(d,mark.travel));
+                mark.center=(mark.center+scar.center)*.5f;
+                mark.radius=std::min(1.2f,radius+advance*.45f);
+            } else if (hitDepth>oldDepth) {
+                mark.travel=scar.travel;
+                mark.center=scar.center;
+                mark.offset=scar.offset;
+            }
+            mark.offset=rf::normalized(mark.offset)*std::min(depth,std::max(peak,plasticLimit));
+            if (!twoScratches) mark.radius=radius;
+            mark.abrasion=1.f-(1.f-std::max(mark.abrasion,scar.abrasion))*
+                (1.f-.34f*std::min(mark.abrasion,scar.abrasion));
+            return;
+        }
+        if (weight(mark)<weight(scars[weakest])) weakest=i;
+    }
+    if (scarCount<scars.size()) scars[scarCount++]=scar;
+    else if (weight(scar)>=weight(scars[weakest])) scars[weakest]=scar;
+}
+
+V3 Damage::dentAt(V3 point,float reach) const {
+    V3 bend{};
+    float best=0.f;
+    for (unsigned i=0;i<scarCount;++i) {
+        const auto& scar=scars[i];
+        const V3 d=point-scar.center;
+        const float span=reach+scar.radius*.66f;
+        const float weight=rf::clamp(1.f-rf::dot(d,d)/(span*span));
+        const auto offset=scar.offset*weight;
+        const float strength=rf::dot(offset,offset);
+        if (strength>best) {
+            bend=offset;
+            best=strength;
+        }
+    }
+    return bend;
+}
+
+namespace {
+// Some models bake these surfaces into the body mesh at all three LODs.
+// Only separately authored panels may leave a visible rigid fragment.
+constexpr uint32_t skirts=crashPart(CrashPart::LeftSkirt)|crashPart(CrashPart::RightSkirt);
+constexpr uint32_t mirrors=crashPart(CrashPart::LeftMirror)|crashPart(CrashPart::RightMirror);
+constexpr uint32_t bumpers=crashPart(CrashPart::FrontBumper)|crashPart(CrashPart::RearBumper);
+constexpr uint32_t deck=crashPart(CrashPart::RearDeck);
+constexpr std::array integratedPanels{
+    deck|skirts,          // Mustang Boss 302
+    deck|skirts,          // GT-R R35
+    skirts,               // Challenger Hellcat
+    uint32_t{0},           // Acura NSX
+    bumpers|skirts,       // Chiron 300+
+    skirts,               // TT RS
+    uint32_t{0},           // Corvette C7
+    skirts,               // GR Supra
+    uint32_t{0},           // 350Z
+    mirrors|skirts,       // Classic hatchback
+    deck|skirts,          // RS7 Sportback
+    skirts,               // Prelude
+    skirts,               // Corolla
+    mirrors|skirts,       // Civic Type R
+    skirts,               // 911 Carrera 2
+    deck|skirts,          // Skyline GT-R R34
+    skirts,               // Model S
+    uint32_t{0},           // 300ZX
+    deck|skirts,          // Cayman GT4
+    deck|skirts,          // AMG GT R
+    skirts,               // Supra Mk IV
+    deck|skirts,          // Quarry RS
+    skirts,               // Ironwood 57
+    skirts,               // Meridian R6
+    uint32_t{0},           // Velora GT
+    skirts,               // Cipher GT
+    uint32_t{0},           // Argent X10
+    skirts,               // Vesper R
+    skirts,               // Emberline S
+    uint32_t{0}            // Caldera R
+};
+static_assert(integratedPanels.size()==carCount);
+
+PanelScar panelScar(const CarSpec& spec,const jsd::BodyState& state,V3 point,V3 normal,V3 sliding,float radius,
+                    float depth,float abrasion,std::optional<V3> localContact={}) {
+    const auto inverse=rf::inverse(rf::compose(state.position,state.rotation));
+    auto center=localContact.value_or(rf::transformPoint(inverse,point))+V3{0,0,spec.massCenter()};
+    const auto inward=rf::normalized(rf::transformVector(inverse,normal));
+    auto tangent=rf::transformVector(inverse,sliding);
+    tangent=tangent-inward*rf::dot(tangent,inward);
+    if (rf::dot(tangent,tangent)<.04f) {
+        const V3 axis=std::abs(inward.z)<.76f?V3{.11f,.20f,1.f}:V3{1.f,.25f,.13f};
+        tangent=axis-inward*rf::dot(axis,inward);
+    }
+    center=center-inward*.075f;
+    center.x=rf::clamp(center.x,-spec.width*.56f,spec.width*.56f);
+    center.y=rf::clamp(center.y,-spec.ride-.06f,spec.height-spec.ride+.06f);
+    center.z=rf::clamp(center.z,-spec.length*.51f,spec.length*.51f);
+    return {center,inward*depth,rf::normalized(tangent),radius,abrasion};
+}
+}
+Impact Vehicle::scrape(V3 point,V3 inwardNormal,V3 tangent,float strength,std::optional<V3> localContact) {
+    strength=rf::clamp(strength);
+    const float span=.22f+.33f*strength+.15f*rf::clamp(rf::length(tangent)/24.f);
+    damage.addScar(panelScar(spec(),state,point,inwardNormal,tangent,span,.002f+.014f*strength*strength,
+        .42f+.50f*strength,localContact));
+    return {.point=point,.normal=inwardNormal,.scrape=strength,.tangent=tangent};
+}
+Impact Vehicle::collide(const jsd::BodyState& before,V3 point,V3 inwardNormal,float normalSpeed,V3 tangentialVelocity,
+                        std::optional<V3> localContact) {
+    const auto basis=rf::inverse(rf::compose(before.position,before.rotation));
+    const V3 local=localContact.value_or(rf::transformPoint(basis,point));
+    const V3 localNormal=rf::transformVector(basis,inwardNormal);
+    const float severity=rf::clamp((normalSpeed-2.1f)/24.f,0.f,1.36f);
+    const float loss=severity*severity*.53f;
+    const auto& car=spec();
+    const float station=local.z+car.massCenter();
+    const bool front=station>car.length*.24f;
+    const bool rear=station<-car.length*.24f;
+    const bool right=local.x>=0.f, outer=std::abs(local.x)>car.width*.24f;
+    const float height=local.y+car.ride;
+    const bool frontAxle=std::abs(station-car.axlePosition(true))<std::abs(station-car.axlePosition(false));
+    const unsigned corner=(frontAxle?0u:2u)+unsigned(right);
+    const float fromHub=std::abs(station-car.axlePosition(frontAxle));
+    const float dentStrength=rf::clamp(severity*.92f);
+    const float sliding=std::min(1.f,rf::length(tangentialVelocity)*.042f);
+    const float axial=std::abs(localNormal.z);
+    const bool vertical=std::abs(localNormal.y)>.67f;
+    const auto scar=panelScar(car,before,point,inwardNormal,tangentialVelocity,.29f+.64f*dentStrength,
+        .016f+.245f*dentStrength*dentStrength,rf::clamp(.13f+.73f*dentStrength+.25f*sliding),local);
+    const float fatigue=std::max(0.f,rf::dot(damage.dentAt(scar.center,.13f),localNormal)-.024f);
+    const float failure=severity+std::min(.34f,fatigue*2.7f)*rf::clamp(severity*4.f);
+    damage.body=rf::clamp(damage.body+loss*.87f);
+    damage.aero=rf::clamp(damage.aero+loss*(front||rear?1.36f:.55f));
+    damage.engine=rf::clamp(damage.engine+loss*(vertical?.14f:front?rf::mix(.55f,1.42f,axial):rear?.44f:.32f));
+    const bool wheelStrike=std::abs(local.x)>car.width*.31f && height<car.radius(frontAxle)*1.67f &&
+        fromHub<car.radius(frontAxle)*1.37f;
+    const float asymmetry=rf::clamp(local.x/(car.width*.40f),-1.f,1.f);
+    if (wheelStrike || (!rear && !vertical))
+        damage.alignment=rf::clamp(damage.alignment+loss*(wheelStrike?(right?1.12f:-1.12f):asymmetry*.75f),-.96f,.96f);
+    if (wheelStrike || (outer && height<car.height*.48f)) {
+        auto& tire=damage.tires[corner];
+        tire=rf::clamp(tire+loss*(wheelStrike?1.55f:.24f));
+    }
+    const bool hood=!damage.hoodLost && front && !vertical && (axial>.42f || height>car.height*.50f) &&
+        (failure>.76f || damage.engine>.55f);
+    const bool wing=car.aero.surfaces[AeroRearWing].area>0.f && !damage.wingLost && rear && !vertical &&
+        (failure>.63f || damage.aero>.55f);
+    const auto beforeParts=damage.missingParts();
+    damage.hoodLost|=hood;
+    damage.wingLost|=wing;
+    const uint32_t integrated=integratedPanels[unsigned(model)];
+    const auto breakPart=[&](CrashPart panel) { damage.detached|=crashPart(panel)&~integrated; };
+    if (front && !vertical && failure>.56f) {
+        breakPart(CrashPart::FrontBumper);
+        if (outer && failure>.67f && height>car.height*.16f) breakPart(right?CrashPart::RightHeadlight:CrashPart::LeftHeadlight);
+        else if (severity>1.10f) damage.detached|=crashPart(CrashPart::LeftHeadlight)|crashPart(CrashPart::RightHeadlight);
+    }
+    if (rear && !vertical && failure>.53f) {
+        breakPart(CrashPart::RearBumper);
+        if (outer && failure>.65f && height>car.height*.16f) breakPart(right?CrashPart::RightTaillight:CrashPart::LeftTaillight);
+        else if (severity>1.11f) damage.detached|=crashPart(CrashPart::LeftTaillight)|crashPart(CrashPart::RightTaillight);
+        if (failure>.85f) breakPart(CrashPart::RearDeck);
+        if (severity>1.05f || (height>car.height*.55f && failure>.73f)) breakPart(CrashPart::RearWindow);
+    }
+    if (std::abs(localNormal.x)>.48f && outer) {
+        if (failure>.48f && station>-car.length*.20f && height>car.height*.39f)
+            breakPart(right?CrashPart::RightMirror:CrashPart::LeftMirror);
+        if (failure>.64f && height<car.height*.53f && !front && !rear)
+            breakPart(right?CrashPart::RightSkirt:CrashPart::LeftSkirt);
+        if (failure>.72f && height>car.height*.47f && !front && !rear)
+            breakPart(right?CrashPart::RightWindow:CrashPart::LeftWindow);
+        if (failure>.96f && wheelStrike)
+            breakPart(static_cast<CrashPart>(unsigned(CrashPart::LeftFrontWheel)+corner));
+    }
+    if (front && (severity>1.17f || (height>car.height*.56f && failure>.68f)))
+        breakPart(CrashPart::Windshield);
+    if (localNormal.y<-.55f && severity>.83f)
+        breakPart(local.z>0.f?CrashPart::Windshield:CrashPart::RearWindow);
+    if (severity>.045f) {
+        damage.addScar(scar);
+        // The metal folds up just beyond the crushed area of a strong oblique hit.
+        const bool oblique=dentStrength>.39f && sliding>.14f;
+        const bool buckle=dentStrength>.79f && (front || rear) && axial>.65f;
+        if (oblique || buckle) {
+            auto fold=scar;
+            const auto across=oblique?scar.travel:rf::normalized(V3{-localNormal.x*.20f,1.f,-localNormal.z*.17f});
+            fold.center+=across*(scar.radius*.51f);
+            fold.center.x=rf::clamp(fold.center.x,-car.width*.56f,car.width*.56f);
+            fold.center.y=rf::clamp(fold.center.y,-car.ride-.06f,car.height-car.ride+.06f);
+            fold.center.z=rf::clamp(fold.center.z,-car.length*.51f,car.length*.51f);
+            if (rf::distance(scar.center,fold.center)>.15f) {
+                fold.offset=scar.offset*(-.27f);
+                fold.radius=scar.radius*.47f;
+                fold.abrasion*=.52f;
+                damage.addScar(fold);
+            }
+        }
+    }
+    impactFlash=std::max(impactFlash,rf::clamp(severity*1.5f));
+    return {point,inwardNormal,severity,hood,wing,damage.missingParts()&~beforeParts,0.f,tangentialVelocity};
+}
+
+} // namespace relay

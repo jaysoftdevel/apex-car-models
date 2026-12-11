@@ -1,0 +1,383 @@
+#include "vehicle.hpp"
+#include "vehicle/calibration.hpp"
+#include "vehicle/imported_catalog.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <istream>
+#include <ostream>
+
+namespace relay {
+
+using namespace vehicle_detail;
+
+namespace {
+constexpr CarSpec mustang{
+    "Foundry Rook", "RETRO COUPÉ", "RWD / 5.0L V8 / 4MT",
+    "Naturally aspirated V8, four-speed manual and a limited-slip rear axle.", "Foundry Rook vehicle calibration",
+    {.72f,.255f,.027f,1}, 1475.f,393.2f,4300.f,216.25f,5800.f,750.f,6500.f,
+    3.50f,2.78f,0.f,.562f,
+    4.75996f,1.82372f,1.28016f,2.7432f,.98806f,.304f,.540f,
+    {1.5113f,1.5113f},{.333f,.333f},{.218f,.218f},
+    35100.f,.968f,2080.f,.91f,75.7f,
+    {2.78f,1.93f,1.36f,1.f},4,8,.235f,false,36.f,
+    {{{{1.83f,-.046f,.04f,.65f},{.36f,.25f,.40f,.25f},{1.61f,.038f,-.026f,.22f},
+       {},{.30f,.19f,-.40f,.98f}}},.175f,false},
+    {{1.f,1.065f,1.14f,1.24f},.80f,{.381f,.381f},{.286f,.254f}}, "foundry-rook", "FOUNDRY ROOK"
+};
+constexpr CarSpec gtr{
+    "Nightshift Coil", "SPORT COUPÉ", "AWD / 3.8L TWIN-TURBO V6 / 6DCT",
+    "Twin-turbo V6, rear-biased all-wheel drive and six-speed dual clutch.",
+    "Nightshift Coil vehicle calibration",
+    {.105f,.122f,.154f,1}, 1729.5f,652.1f,3600.f,447.4f,6800.f,800.f,7000.f,
+    3.70f,3.383f,.32f,.55f,
+    4.681f,1.895f,1.3767f,2.780f,.960f,.317f,.500f,
+    {1.6002f,1.6002f},{.356f,.354f},{.255f,.285f},
+    46400.f,1.15f,3190.f,.572f,73.8f,
+    {4.056f,2.301f,1.595f,1.248f,1.001f,.796f},6,6,.086f,true,34.f,
+    {{{{2.01f,-.020f,.00f,.62f},{.52f,.35f,.415f,.16f},{1.90f,.075f,-.030f,.135f},
+       {.38f,.34f,-.408f,.195f},{.328f,.42f,-.455f,1.213f}}},.105f,false},
+    {{1.f,1.055f,1.14f,1.24f},.86f,{.508f,.508f},{.390f,.381f}}, "nightshift-coil", "NIGHTSHIFT COIL"
+};
+constexpr CarSpec hellcat{
+    "Ironwake 62", "MUSCLE COUPÉ", "RWD / 6.2L SUPERCHARGED V8 / 8AT",
+    "Supercharged V8 and an eight-speed automatic.", "Ironwake 62 vehicle calibration",
+    {.255f,.610f,.032f,1}, 2013.5f,881.f,4000.f,527.f,6000.f,735.f,6200.f,
+    2.62f,3.30f,0.f,.57f,
+    5.018f,1.923f,1.416f,2.951f,.970f,.322f,.546f,
+    {1.625f,1.618f},{.364f,.364f},{.275f,.275f},
+    48600.f,1.11f,3440.f,.912f,70.f,
+    {4.71f,3.14f,2.10f,1.67f,1.29f,1.f,.84f,.67f},8,8,.112f,true,35.f,
+    {{{{2.40f,-.015f,.025f,.64f},{.42f,.27f,.43f,.15f},{1.93f,.049f,-.02f,.14f},
+       {.31f,.16f,-.418f,.177f},{.18f,.18f,-.451f,.999f}}},.115f,false},
+    {{1.f,1.053f,1.132f,1.216f},.83f,{.508f,.508f},{.390f,.350f}}, "ironwake-62", "IRONWAKE 62"
+};
+constexpr CarSpec nsx{
+    "Rivet H6", "HYBRID SUPERSPORT", "AWD / 3.5L TWIN-TURBO V6 / 9DCT",
+    "A mid-mounted twin-turbo V6 and rear-biased hybrid all-wheel drive.",
+    "Rivet H6 vehicle calibration",
+    {.53f,.020f,.030f,1}, 1725.f,645.4f,2000.f,427.3f,6500.f,830.f,7500.f,
+    3.583f,2.395f,.24f,.42f,
+    4.470f,1.939f,1.215f,2.630f,.957f,.285f,.465f,
+    {1.655f,1.618f},{.327f,.3455f},{.245f,.305f},
+    47000.f,1.17f,3250.f,.622f,59.f,
+    {3.838f,2.433f,1.778f,1.428f,1.211f,1.038f,.881f,.747f,.634f},9,6,.081f,true,34.f,
+    {{{{2.00f,-.018f,.01f,.43f},{.50f,.285f,.39f,.115f},{1.86f,.12f,-.06f,.095f},
+       {.43f,.34f,-.43f,.135f},{.225f,.21f,-.44f,.88f}}},.094f,false},
+    {{1.f,1.050f,1.121f,1.195f},.91f,{.4826f,.508f},{.3683f,.3607f},85.4f}, "rivet-h6", "RIVET H6"
+};
+constexpr CarSpec chiron{
+    "Blackcap W", "HYPERSPORT", "AWD / 8.0L QUAD-TURBO W16 / 7DCT",
+    "Four turbos feed a 16-cylinder engine with permanent all-wheel drive.",
+    "Blackcap W vehicle calibration",
+    {.865f,.078f,.012f,1}, 1995.f,1600.f,2250.f,1177.f,7100.f,850.f,7100.f,
+    3.52f,2.38f,.39f,.44f,
+    4.773f,2.038f,1.212f,2.711f,.956f,.291f,.500f,
+    {1.749f,1.662f},{.3395f,.35545f},{.285f,.355f},
+    51500.f,1.29f,3970.f,.716f,100.f,
+    {2.657f,1.660f,1.265f,.949f,.781f,.641f,.604f},7,16,.077f,true,33.f,
+    {{{{2.05f,-.020f,.010f,.54f},{.54f,.31f,.412f,.135f},{1.96f,.11f,-.036f,.12f},
+       {.45f,.34f,-.437f,.155f},{.43f,.42f,-.455f,.875f}}},.115f,true},
+    {{1.f,1.042f,1.095f,1.150f},.91f,{.508f,.5334f},{.420f,.400f},440.f/3.6f},
+    "blackcap-w", "BLACKCAP W"
+};
+constexpr float audiFinalDrive=4.058f;
+constexpr float audiSecondOutput=3.450f/audiFinalDrive;
+constexpr CarSpec audi{
+    "Switchyard Five", "COMPACT COUPÉ", "AWD / 2.5L TURBO I5 / 7DCT",
+    "Turbocharged inline-five and all-wheel drive.",
+    "Switchyard Five vehicle calibration",
+    {.016f,.145f,.390f,1}, 1496.f,480.f,1950.f,294.f,5850.f,850.f,7000.f,
+    audiFinalDrive,2.789f,.59f,.612f,
+    4.201f,1.832f,1.344f,2.505f,.894f,.322f,.540f,
+    {1.564f,1.543f},{.3305f,.3305f},{.255f,.255f},
+    41700.f,1.116f,2810.f,.637f,55.f,
+    {3.563f,2.526f*audiSecondOutput,1.679f*audiSecondOutput,1.022f,.788f,
+       .761f*audiSecondOutput,.635f*audiSecondOutput},7,5,.090f,true,35.f,
+    {{{{2.00f,-.020f,.025f,.58f},{.42f,.26f,.39f,.128f},{1.67f,.075f,-.06f,.12f},
+       {.38f,.19f,-.40f,.13f},{.22f,.28f,-.44f,.98f}}},.118f,false},
+    {{1.f,1.052f,1.125f,1.215f},.91f,{.508f,.508f},{.370f,.310f},250.f/3.6f},
+    "switchyard-five", "SWITCHYARD FIVE"
+};
+constexpr CarSpec corvette{
+    "Cinderwake V8", "TRACK COUPÉ", "RWD / 6.2L V8 / 7MT",
+    "Naturally aspirated V8 and a seven-speed manual transaxle.",
+    "Cinderwake V8 vehicle calibration",
+    {.028f,.112f,.060f,1}, 1496.f,630.45f,4600.f,343.02f,6000.f,690.f,6600.f,
+    3.42f,2.90f,0.f,.49f,
+    4.492f,1.877f,1.239f,2.710f,.897f,.299f,.520f,
+    {1.600f,1.568f},{.32705f,.33950f},{.245f,.285f},
+    41400.f,1.123f,2960.f,.579f,70.f,
+    {2.966f,2.066f,1.426f,1.f,.709f,.567f,.478f},7,8,.190f,false,33.f,
+    {{{{1.93f,-.020f,.010f,.54f},{.48f,.245f,.40f,.135f},{1.82f,.092f,-.036f,.105f},
+       {.440f,.23f,-.430f,.145f},{.185f,.24f,-.456f,.969f}}},.116f,false},
+    {{1.f,1.047f,1.126f,1.208f},.91f,{.4826f,.508f},{.345f,.338f}},
+    "cinderwake-v8", "CINDERWAKE V8"
+};
+constexpr CarSpec supra{
+    "Breakwater Six", "SPORT COUPÉ", "RWD / 3.0L TURBO I6 / 8AT",
+    "Twin-scroll turbo inline-six and eight-speed automatic.",
+    "Breakwater Six vehicle calibration",
+    {.78f,.81f,.84f,1}, 1541.f,494.88f,1600.f,249.81f,5000.f,705.f,6500.f,
+    3.154f,3.712f,0.f,.505f,
+    4.379f,1.854f,1.292f,2.470f,.958f,.316f,.520f,
+    {1.595f,1.590f},{.33055f,.33755f},{.255f,.275f},
+    42900.f,1.132f,2880.f,.661f,52.f,
+    {5.250f,3.360f,2.172f,1.720f,1.316f,1.f,.822f,.640f},8,6,.107f,true,35.f,
+    {{{{1.94f,-.020f,.010f,.56f},{.48f,.265f,.423f,.129f},{1.75f,.088f,-.026f,.117f},
+       {.380f,.24f,-.420f,.139f},{.235f,.285f,-.443f,1.140f}}},.111f,false},
+    {{1.f,1.052f,1.138f,1.226f},.91f,{.4826f,.4826f},{.348f,.345f},250.f/3.6f},
+    "breakwater-six", "BREAKWATER SIX"
+};
+constexpr CarSpec nissan350z{
+    "Flint 35", "ROAD COUPÉ", "RWD / 3.5L V6 / 6MT",
+    "Naturally aspirated V6 and a close-ratio six-speed manual.",
+    "Flint 35 vehicle calibration",
+    {.61f,.171f,.041f,1}, 1473.f,371.5f,4800.f,214.02f,6200.f,725.f,6600.f,
+    3.538f,3.446f,0.f,.530f,
+    4.310f,1.815f,1.318f,2.650f,.830f,.302f,.534f,
+    {1.535f,1.545f},{.32985f,.33885f},{.225f,.245f},
+    34700.f,1.085f,2600.f,.642f,76.f,
+    {3.794f,2.324f,1.624f,1.271f,1.f,.794f},6,6,.180f,false,33.f,
+    {{{{1.87f,-.020f,.010f,.547f},{.41f,.169f,.425f,.146f},{1.67f,.053f,-.024f,.132f},
+       {.310f,.17f,-.436f,.153f},{}}},.123f,false},
+    {{1.f,1.050f,1.133f,1.204f},.91f,{.4572f,.4572f},{.324f,.318f},250.f/3.6f},
+    "flint-35", "FLINT 35"
+};
+constexpr CarSpec classicHatchback{
+    "Gritline 16", "CITY HATCH", "FWD / 1.6L I4 / 5MT", "Lightweight three-door hatch with a naturally aspirated four-cylinder.", "Gritline 16 vehicle calibration",
+    {0.482f,0.029f,0.066f,1.f}, 985.f,128.f,3450.f,66.2f,5550.f,790.f,6300.f,
+    4.06f,3.18f,1.f,0.616f,
+    4.f,1.69f,1.434f,2.49f,0.755f,0.345f,0.563f,
+    {1.418f,1.418f},{0.287f,0.287f},{0.185f,0.185f},
+    26300.f,0.918f,1550.f,0.664f,49.f,
+    {3.455f,1.94f,1.286f,0.912f,0.745f},5,4,0.2f,
+    false,35.f,
+    {{{{1.88f,-0.017f,0.009f,0.61f},{0.37f,0.13f,0.43f,0.16f},{1.57f,0.051f,-0.02f,0.13f},{0.29f,0.13f,-0.41f,0.18f},{0.f,0.f,0.f,0.f}}},0.134f,false},
+    {{1.f,1.055f,1.137f,1.22f},0.94f,{0.381f,0.381f},
+      {0.252f,0.232f},180.f / 3.6f},
+    "gritline-16", "GRITLINE 16"
+};
+constexpr CarSpec audiRs7{
+    "Overpass Eight", "SPORT FASTBACK", "AWD / 4.0L TWIN-TURBO V8 / 8AT", "Twin-turbo V8, eight-speed automatic and rear-biased all-wheel drive.", "Overpass Eight vehicle calibration",
+    {0.061f,0.193f,0.341f,1.f}, 2075.f,800.f,2050.f,441.f,6000.f,690.f,6800.f,
+    3.204f,3.317f,0.4f,0.556f,
+    5.008f,1.951f,1.427f,2.93f,1.039f,0.338f,0.581f,
+    {1.668f,1.65f},{0.36295f,0.36295f},{0.275f,0.275f},
+    56900.f,1.126f,3780.f,0.752f,73.f,
+    {4.714f,3.143f,2.106f,1.667f,1.285f,1.f,0.839f,0.667f},8,8,0.112f,
+    true,33.f,
+    {{{{1.88f,-0.017f,0.009f,0.61f},{0.37f,0.13f,0.43f,0.16f},{1.57f,0.051f,-0.02f,0.13f},{0.29f,0.13f,-0.41f,0.18f},{0.f,0.f,0.f,0.f}}},0.129f,false},
+    {{1.f,1.055f,1.137f,1.22f},0.94f,{0.5334f,0.5334f},
+      {0.42f,0.37f},250.f / 3.6f},
+    "overpass-eight", "OVERPASS EIGHT"
+};
+constexpr CarSpec hondaPrelude{
+    "Daybreak 20", "TOURING COUPÉ", "FWD / 2.0L I4 / 5MT", "Naturally aspirated dual-cam four-cylinder and a five-speed manual.", "Daybreak 20 vehicle calibration",
+    {0.149f,0.222f,0.326f,1.f}, 1220.f,172.f,4300.f,100.67f,6200.f,760.f,6800.f,
+    4.266f,3.f,1.f,0.599f,
+    4.46f,1.709f,1.295f,2.565f,0.9475f,0.301f,0.512f,
+    {1.48f,1.47f},{0.2932f,0.2932f},{0.195f,0.195f},
+    30800.f,0.991f,1860.f,0.627f,60.f,
+    {3.307f,1.95f,1.364f,1.045f,0.812f},5,4,0.19f,
+    false,35.f,
+    {{{{1.88f,-0.017f,0.009f,0.61f},{0.37f,0.13f,0.43f,0.16f},{1.57f,0.051f,-0.02f,0.13f},{0.29f,0.13f,-0.41f,0.18f},{0.f,0.f,0.f,0.f}}},0.129f,false},
+    {{1.f,1.055f,1.137f,1.22f},0.94f,{0.3556f,0.3556f},
+      {0.26f,0.24f},208.f / 3.6f},
+    "gritline-16", "DAYBREAK 20"
+};
+constexpr CarSpec toyotaCorolla{
+    "Ashline 18", "CITY SEDAN", "FWD / 1.8L I4 / 5MT", "Compact front-drive sedan with variable valve timing.", "Ashline 18 vehicle calibration",
+    {0.338f,0.386f,0.421f,1.f}, 1150.f,170.f,4200.f,96.9f,6000.f,740.f,6500.f,
+    3.941f,3.25f,1.f,0.61f,
+    4.53f,1.7f,1.465f,2.6f,0.965f,0.322f,0.549f,
+    {1.48f,1.46f},{0.306f,0.306f},{0.195f,0.195f},
+    27700.f,0.965f,1820.f,0.618f,50.f,
+    {3.166f,1.904f,1.31f,0.969f,0.815f},5,4,0.19f,
+    false,35.f,
+    {{{{1.88f,-0.017f,0.009f,0.61f},{0.37f,0.13f,0.43f,0.16f},{1.57f,0.051f,-0.02f,0.13f},{0.29f,0.13f,-0.41f,0.18f},{0.f,0.f,0.f,0.f}}},0.143f,false},
+    {{1.f,1.055f,1.137f,1.22f},0.94f,{0.381f,0.381f},
+      {0.255f,0.238f},195.f / 3.6f},
+    "gritline-16", "ASHLINE 18"
+};
+constexpr CarSpec hondaCivicFk8{
+    "Spurline T", "SPORT HATCH", "FWD / 2.0L TURBO I4 / 6MT", "Turbocharged four-cylinder with a front limited-slip differential.", "Spurline T vehicle calibration",
+    {0.829f,0.817f,0.774f,1.f}, 1416.f,400.f,2500.f,228.18f,6500.f,755.f,7000.f,
+    4.111f,3.758f,1.f,0.619f,
+    4.557f,1.877f,1.435f,2.7f,0.9285f,0.321f,0.527f,
+    {1.6f,1.593f},{0.3275f,0.3275f},{0.245f,0.245f},
+    43500.f,1.151f,2800.f,0.671f,46.9f,
+    {3.625f,2.115f,1.529f,1.125f,0.911f,0.735f},6,4,0.146f,
+    true,32.f,
+    {{{{1.87f,-0.015f,0.01f,0.565f},{0.46f,0.226f,0.42f,0.14f},{1.68f,0.099f,-0.022f,0.126f},{0.31f,0.22f,-0.42f,0.16f},{0.235f,0.43f,-0.425f,1.295f}}},0.118f,false},
+    {{1.f,1.055f,1.137f,1.22f},0.94f,{0.508f,0.508f},
+      {0.3505f,0.3048f},272.f / 3.6f},
+    "spurline-t", "SPURLINE T"
+};
+constexpr CarSpec porscheCarrera2{
+    "Aftline Six", "REAR-ENGINE COUPÉ", "RWD / 3.6L FLAT-SIX / 6MT", "Rear-mounted water-cooled flat-six and a six-speed manual.", "Aftline Six vehicle calibration",
+    {0.156f,0.098f,0.048f,1.f}, 1370.f,370.f,4250.f,235.f,6800.f,790.f,7200.f,
+    3.444f,3.55f,0.f,0.395f,
+    4.43f,1.77f,1.305f,2.35f,1.04f,0.299f,0.512f,
+    {1.465f,1.5f},{0.3184f,0.3179f},{0.205f,0.255f},
+    35500.f,1.064f,2420.f,0.598f,77.f,
+    {3.82f,2.2f,1.52f,1.22f,1.02f,0.84f},6,6,0.19f,
+    false,32.f,
+    {{{{1.88f,-0.017f,0.009f,0.61f},{0.37f,0.13f,0.43f,0.16f},{1.57f,0.051f,-0.02f,0.13f},{0.29f,0.13f,-0.41f,0.18f},{0.f,0.f,0.f,0.f}}},0.12f,false},
+    {{1.f,1.055f,1.137f,1.22f},0.94f,{0.4318f,0.4318f},
+      {0.298f,0.299f},285.f / 3.6f},
+    "aftline-six", "AFTLINE SIX"
+};
+constexpr CarSpec nissanSkylineR34{
+    "Weir S6", "AWD SPORT COUPÉ", "AWD / 2.6L TWIN-TURBO I6 / 6MT", "Twin-turbo inline-six with rear-biased all-wheel drive.", "Weir S6 vehicle calibration",
+    {0.063f,0.241f,0.598f,1.f}, 1560.f,392.f,4400.f,206.f,6800.f,850.f,8000.f,
+    3.545f,3.28f,0.286f,0.564f,
+    4.6f,1.902f,1.36f,2.665f,0.9675f,0.305f,0.503f,
+    {1.57f,1.565f},{0.327f,0.327f},{0.255f,0.255f},
+    44300.f,1.096f,3080.f,0.651f,65.f,
+    {3.827f,2.36f,1.685f,1.312f,1.f,0.793f},6,6,0.152f,
+    true,34.f,
+    {{{{1.89f,-0.019f,0.015f,0.58f},{0.44f,0.19f,0.432f,0.126f},{1.68f,0.071f,-0.036f,0.126f},{0.36f,0.228f,-0.421f,0.171f},{0.27f,0.394f,-0.415f,1.195f}}},0.119f,false},
+    {{1.f,1.055f,1.137f,1.22f},0.94f,{0.4572f,0.4572f},
+      {0.324f,0.3f},250.f / 3.6f},
+    "weir-s6", "WEIR S6"
+};
+constexpr CarSpec teslaP100d{
+    "Glassline E", "ELECTRIC FASTBACK", "AWD / DUAL MOTOR / SINGLE SPEED", "Dual-motor all-wheel drive, regenerative braking and a 98.4 kWh battery.", "Glassline E vehicle calibration",
+    {0.719f,0.748f,0.782f,1.f}, 2241.f,950.f,5100.f,515.f,6420.f,0.f,19000.f,
+    9.73f,1.f,0.38f,0.48f,
+    4.97f,1.964f,1.445f,2.96f,0.929f,0.306f,0.505f,
+    {1.662f,1.7f},{0.35155f,0.35155f},{0.245f,0.245f},
+    53500.f,1.112f,3580.f,0.548f,98.4f,
+    {1.f},1,0,0.09f,
+    false,34.f,
+    {{{{2.26f,-0.016f,0.035f,0.557f},{0.46f,0.081f,0.421f,0.139f},{1.91f,0.069f,-0.016f,0.137f},{0.37f,0.105f,-0.41f,0.149f},{0.f,0.f,0.f,0.f}}},0.135f,false},
+    {{1.f,1.055f,1.137f,1.22f},0.94f,{0.4826f,0.4826f},
+      {0.355f,0.365f},250.f / 3.6f},
+    "glassline-e", "GLASSLINE E", true
+};
+constexpr CarSpec nissan300zx{
+    "Lockgate V6", "TOURING COUPÉ", "RWD / 3.0L TWIN-TURBO V6 / 5MT", "A twin-turbo V6 drives the rear wheels through a five-speed manual.", "Lockgate V6 vehicle calibration",
+    {0.361f,0.034f,0.058f,1.f}, 1570.f,388.f,3600.f,206.f,6400.f,820.f,7000.f,
+    3.692f,3.369f,0.f,0.545f,
+    4.525f,1.8f,1.255f,2.57f,0.973f,0.283f,0.471f,
+    {1.495f,1.535f},{0.3157f,0.3157f},{0.225f,0.225f},
+    42700.f,1.058f,2895.f,0.627f,72.f,
+    {3.214f,1.925f,1.302f,1.f,0.752f},5,6,0.16f,
+    true,34.f,
+    {{{{1.83f,-0.017f,0.025f,0.545f},{0.39f,0.115f,0.414f,0.139f},{1.52f,0.052f,-0.022f,0.116f},{0.32f,0.187f,-0.414f,0.155f},{0.23f,0.343f,-0.429f,1.062f}}},0.119f,false},
+    {{1.f,1.055f,1.137f,1.22f},0.94f,{0.4064f,0.4064f},
+      {0.28f,0.297f},250.f / 3.6f},
+    "lockgate-v6", "LOCKGATE V6"
+};
+constexpr CarSpec porscheCaymanGt4{
+    "Moraine F6", "MID-ENGINE COUPÉ", "RWD / 4.0L FLAT-SIX / 6MT", "Mid-mounted naturally aspirated flat-six with a six-speed manual.", "Moraine F6 vehicle calibration",
+    {0.805f,0.51f,0.02f,1.f}, 1420.f,420.f,5000.f,309.f,7600.f,810.f,8000.f,
+    3.89f,3.f,0.f,0.44f,
+    4.456f,1.801f,1.269f,2.484f,0.974f,0.283f,0.489f,
+    {1.538f,1.534f},{0.33975f,0.3425f},{0.245f,0.295f},
+    46700.f,1.161f,3210.f,0.608f,64.f,
+    {3.31f,1.95f,1.41f,1.13f,0.95f,0.81f},6,6,0.142f,
+    false,33.f,
+    {{{{1.98f,-0.016f,0.014f,0.53f},{0.56f,0.221f,0.404f,0.124f},{1.65f,0.101f,-0.018f,0.122f},{0.41f,0.291f,-0.424f,0.149f},{0.27f,0.475f,-0.409f,1.152f}}},0.107f,false},
+    {{1.f,1.055f,1.137f,1.22f},0.94f,{0.508f,0.508f},
+      {0.38f,0.38f},304.f / 3.6f},
+    "aftline-six", "MORAINE F6"
+};
+constexpr CarSpec mercedesAmgGtR{
+    "Forgecrest 40", "GRAND TOURER", "RWD / 4.0L TWIN-TURBO V8 / 7DCT", "Front-mid-mounted twin-turbo V8 and rear seven-speed transaxle.", "Forgecrest 40 vehicle calibration",
+    {0.142f,0.356f,0.056f,1.f}, 1555.f,700.f,1900.f,430.f,6250.f,810.f,7000.f,
+    3.67f,2.79f,0.f,0.471f,
+    4.551f,2.007f,1.284f,2.63f,0.905f,0.277f,0.483f,
+    {1.693f,1.683f},{0.33755f,0.3515f},{0.275f,0.325f},
+    48800.f,1.166f,3370.f,0.781f,65.f,
+    {3.08f,2.19f,1.63f,1.29f,1.03f,0.84f,0.69f},7,8,0.081f,
+    true,33.f,
+    {{{{2.11f,-0.017f,0.012f,0.522f},{0.57f,0.311f,0.432f,0.105f},{1.88f,0.095f,-0.02f,0.103f},{0.42f,0.312f,-0.409f,0.152f},{0.295f,0.489f,-0.423f,1.152f}}},0.095f,false},
+    {{1.f,1.055f,1.137f,1.22f},0.94f,{0.4826f,0.508f},
+      {0.39f,0.36f},318.f / 3.6f},
+    "forgecrest-40", "FORGECREST 40"
+};
+constexpr CarSpec toyotaSupraA80{
+    "Slipwater Six", "TOURING COUPÉ", "RWD / 3.0L TWIN-TURBO I6 / 6MT", "Sequential twin-turbo inline-six with a six-speed manual.", "Slipwater Six vehicle calibration",
+    {0.068f,0.117f,0.174f,1.f}, 1565.f,427.1f,4000.f,238.6f,5600.f,770.f,6800.f,
+    3.133f,3.28f,0.f,0.53f,
+    4.515f,1.81f,1.275f,2.55f,0.95f,0.284f,0.477f,
+    {1.52f,1.525f},{0.32165f,0.3179f},{0.235f,0.255f},
+    43100.f,1.087f,3010.f,0.593f,70.f,
+    {3.827f,2.36f,1.685f,1.312f,1.f,0.793f},6,6,0.155f,
+    true,34.f,
+    {{{{1.86f,-0.019f,0.014f,0.548f},{0.42f,0.142f,0.416f,0.126f},{1.67f,0.066f,-0.022f,0.131f},{0.32f,0.171f,-0.417f,0.166f},{0.2f,0.377f,-0.414f,1.12f}}},0.13f,false},
+    {{1.f,1.055f,1.137f,1.22f},0.94f,{0.4318f,0.4318f},
+      {0.3226f,0.3251f},257.5f / 3.6f},
+    "slipwater-six", "SLIPWATER SIX"
+};
+constexpr std::array cars{mustang,gtr,hellcat,nsx,chiron,audi,corvette,supra,nissan350z,classicHatchback,audiRs7,hondaPrelude,toyotaCorolla,hondaCivicFk8,porscheCarrera2,nissanSkylineR34,teslaP100d,nissan300zx,porscheCaymanGt4,mercedesAmgGtR,toyotaSupraA80};
+static_assert(cars.size()==legacyCarCount);
+}
+
+const CarSpec& carSpec(CarClass car) {
+    return importedCar(car)?importedCatalog.at(unsigned(car)-legacyCarCount).spec:cars.at(unsigned(car));
+}
+unsigned importedCarPrice(CarClass car) { return importedCatalog.at(unsigned(car)-legacyCarCount).price; }
+std::string_view vehicleAssetStem(CarClass car) {
+    return car==productionCar?std::string_view("daybreak-20"):carSpec(car).soundProfile;
+}
+std::ostream& writeTune(std::ostream& out,const Tune& tune,TuneFormat format) {
+    out<<tune.power<<' '<<tune.aero<<' '<<tune.efficiency;
+    for (unsigned i=0;i<tunePartCount(format);++i) out<<' '<<unsigned(tune.parts[i]);
+    return out;
+}
+bool readTune(std::istream& in,Tune& tune,TuneFormat format) {
+    Tune loaded;
+    if (!(in>>loaded.power>>loaded.aero>>loaded.efficiency) || loaded.power>2 || loaded.aero>2 || loaded.efficiency>2)
+        return false;
+    for (unsigned i=0;i<tunePartCount(format);++i) {
+        unsigned tier=0;
+        if (!(in>>tier) || tier>=upgradeTiers.size()) return false;
+        loaded.parts[i]=static_cast<UpgradeTier>(tier);
+    }
+    for (const auto part:{UpgradePart::Nitrous,UpgradePart::Supercharger}) {
+        auto& installed=loaded.parts[unsigned(part)];
+        if (installed!=UpgradeTier::Performance) installed=UpgradeTier::Factory;
+    }
+    tune=loaded;
+    return true;
+}
+Setup setupFor(const CarSpec& spec,Tune tune) {
+    constexpr float outputs[]={1,1.075f,1.155f};
+    constexpr float ratios[]={1,1.045f,1.085f};
+    constexpr float drag[]={.96f,1,1.047f};
+    constexpr float mapping[]={1.035f,1,.91f};
+    constexpr float fuel[]={1.15f,1,.77f};
+    constexpr float rolling[]={1.03f,1,.87f};
+    const unsigned p=std::min(tune.power,2u), a=std::min(tune.aero,2u), e=std::min(tune.efficiency,2u);
+    const auto tier=[&](UpgradePart part) { return std::min(unsigned(tune.parts[unsigned(part)]),3u); };
+    const auto engine=tier(UpgradePart::Engine),gearbox=tier(UpgradePart::Transmission),brakes=tier(UpgradePart::Brakes);
+    const auto tires=tier(UpgradePart::Tires),suspension=tier(UpgradePart::Suspension),body=tier(UpgradePart::Aero);
+    return {
+        spec.torque*outputs[p]*mapping[e]*spec.upgrades.engineOutput[engine],
+        spec.finalDrive*ratios[p]*(e==2?.965f:1)*std::array{1.f,1.027f,1.059f,1.087f}[gearbox],
+        spec.dragArea*drag[a]*std::array{1.f,1.01f,1.025f,1.050f}[body],
+        float(a)-1.f+std::array{0.f,.20f,.43f,.70f}[body],
+        fuel[e]*(1.f+.055f*float(p))*std::array{1.f,1.03f,1.08f,1.16f}[engine],
+        rolling[e],
+        spec.brakeTorque*std::array{1.f,1.105f,1.22f,1.34f}[brakes],
+        spec.grip*std::array{1.f,1.045f,1.10f,1.17f}[tires],
+        tires==0?spec.upgrades.factoryWetGrip:std::array{1.f,1.013f,.958f,.863f}[tires],
+        spec.spring*std::array{1.f,1.08f,1.19f,1.30f}[suspension],
+        spec.shiftSeconds*std::array{1.f,.93f,.83f,.74f}[gearbox],
+        static_cast<UpgradeTier>(brakes),static_cast<UpgradeTier>(tires),
+        static_cast<UpgradeTier>(suspension),static_cast<UpgradeTier>(body),
+        static_cast<UpgradeTier>(engine),static_cast<UpgradeTier>(gearbox),
+        -std::array{0.f,.011f,.022f,.033f}[suspension]*rf::clamp(spec.aero.floorClearance/.13f,.38f,1.f),
+        std::array{1.f,1.14f,1.28f,1.55f}[brakes],
+        !spec.electric && tier(UpgradePart::Nitrous)==unsigned(UpgradeTier::Performance)?2.30f:0.f,
+        !spec.electric && tier(UpgradePart::Supercharger)==unsigned(UpgradeTier::Performance)?(spec.turbo?.26f:.42f):0.f
+    };
+}
+float tunedPowerKw(const CarSpec& spec,const Setup& setup) {
+    return spec.powerKw*(setup.torque/spec.torque)*(1.f+setup.superchargerBoostBar*superchargerTorquePerBar);
+}
+
+} // namespace relay

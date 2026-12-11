@@ -1,0 +1,277 @@
+#pragma once
+
+#include "track.hpp"
+#include <jsd/physics.hpp>
+#include <iosfwd>
+#include <optional>
+
+namespace relay {
+enum class CarClass { Boss302, GtrR35, ChallengerHellcat, AcuraNsx, Chiron300Plus, AudiTtRs, CorvetteC7, SupraA90, Nissan350z, ClassicHatchback, AudiRs7, HondaPrelude, ToyotaCorolla, HondaCivicFk8, PorscheCarrera2, NissanSkylineR34, TeslaModelSP100d, Nissan300zx, PorscheCaymanGt4, MercedesAmgGtR, SupraA80,
+    QuarryRs, Ironwood57, MeridianR6, VeloraGt, CipherGt, ArgentX10, VesperR, EmberlineS, CalderaR, Count };
+inline constexpr auto productionCar=CarClass::HondaPrelude;
+inline constexpr unsigned carCount=unsigned(CarClass::Count);
+inline constexpr unsigned legacyCarCount=unsigned(CarClass::QuarryRs);
+inline constexpr std::array playableCars{productionCar,CarClass::QuarryRs,CarClass::Ironwood57,
+    CarClass::MeridianR6,CarClass::VeloraGt,CarClass::CipherGt,CarClass::ArgentX10,
+    CarClass::VesperR,CarClass::EmberlineS,CarClass::CalderaR};
+constexpr bool importedCar(CarClass model) {
+    return model>=CarClass::QuarryRs && model<CarClass::Count;
+}
+constexpr bool playableCar(CarClass model) { return model==productionCar || importedCar(model); }
+unsigned importedCarPrice(CarClass);
+std::string_view vehicleAssetStem(CarClass);
+
+struct AeroSurface {
+    // In SI units with height measured from the static contact plane. Positive coefficient means downforce.
+    float area{}, coefficient{}, station{}, height{};
+};
+enum AeroPart : unsigned { AeroBody, AeroFront, AeroFloor, AeroDiffuser, AeroRearWing, AeroPartCount };
+struct AeroLayout {
+    std::array<AeroSurface,AeroPartCount> surfaces;
+    float floorClearance;
+    bool activeRearWing = false;
+};
+inline constexpr float wheelMountHeight=.035f;
+inline constexpr unsigned chargingCentsPerKwh=36;
+struct FactoryHardware {
+    std::array<float,4> engineOutput{1.f,1.05f,1.13f,1.22f};
+    float factoryWetGrip=1.f;
+    std::array<float,2> rimDiameter{}, brakeDiameter{};
+    float speedLimit{}; // Metres per second, zero where the stock limit is not modeled.
+};
+struct CarSpec {
+    std::string_view name, category, drivetrain, description, reference;
+    Color color;
+    float mass, torque, torqueRpm, powerKw, powerRpm, idle, redline;
+    float finalDrive, reverseRatio, frontDrive, frontWeight;
+    float length, width, height, wheelbase, frontOverhang, halfHeight, ride;
+    std::array<float,2> axleTrack, wheelRadii, treadWidths;
+    float spring, grip, brakeTorque, dragArea, tank;
+    std::array<float,9> gears;
+    int gearCount, cylinders;
+    float shiftSeconds;
+    bool turbo;
+    float steeringLockDegrees;
+    AeroLayout aero;
+    FactoryHardware upgrades{};
+    std::string_view soundProfile;
+    std::string_view selectorName;
+    bool electric=false; // Stored energy and capacity use kWh for electric drive.
+    constexpr float operatingMass(float energy) const { return mass+(electric?0.f:energy*.745f); }
+    constexpr float axlePosition(bool front) const { return length*.5f-frontOverhang-(front?0.f:wheelbase); }
+    constexpr float massCenter() const { return axlePosition(false)+wheelbase*frontWeight; }
+    constexpr float track(bool front) const { return axleTrack[front?0:1]; }
+    constexpr float radius(bool front) const { return wheelRadii[front?0:1]; }
+    constexpr float tread(bool front) const { return treadWidths[front?0:1]; }
+    constexpr V3 wheelMount(unsigned index) const {
+        const bool front=index<2;
+        return {(index%2?1.f:-1.f)*track(front)*.5f,wheelMountHeight,axlePosition(front)-massCenter()};
+    }
+};
+const CarSpec& carSpec(CarClass car);
+
+// These indices are shared by preference, career and session saves.
+enum class BodyPart : unsigned {
+    Hood=0, Skirts=1, FrontBumper=2, RearBumper=3, Exhaust=4, Rims=5, Tint=6, Underglow=7,
+    Flares=8, Grille=9, Mirrors=10, Wing=11, Diffuser=12, Canards=13, RoofIntake=14,
+    HoodLatches=15, SideVents=16, Count=17
+};
+inline constexpr unsigned originalBodyPartCount=11;
+inline constexpr unsigned bodyPartCount=unsigned(BodyPart::Count);
+inline constexpr unsigned bodyOptionCount=4;
+constexpr bool bodyPartCoatable(BodyPart part) {
+    return unsigned(part)<bodyPartCount && part!=BodyPart::Tint && part!=BodyPart::Underglow;
+}
+struct BodyStyle {
+    std::array<unsigned char,bodyPartCount> options{};
+    unsigned char paint{};
+    std::array<unsigned char,bodyPartCount> finishes{};
+    unsigned operator[](BodyPart part) const { return options[unsigned(part)]; }
+    unsigned finish(BodyPart part) const { return finishes[unsigned(part)]; }
+    void retainPaint() { options={}; finishes={}; }
+    bool operator==(const BodyStyle&) const=default;
+};
+
+enum class UpgradePart { Engine, Transmission, Brakes, Tires, Suspension, Aero, Nitrous, Supercharger, Count };
+enum class UpgradeTier { Factory, Street, Performance, Racing };
+inline constexpr unsigned upgradePartCount=unsigned(UpgradePart::Count);
+inline constexpr std::array<std::string_view,upgradePartCount> upgradeParts{
+    "Engine","Transmission","Brakes","Tires","Suspension","Aerodynamics","Nitrous","Supercharger"};
+inline constexpr std::array<std::string_view,4> upgradeTiers{"Factory","Street","Performance","Racing"};
+
+struct Tune {
+    unsigned power = 0, aero = 1, efficiency = 1;
+    std::array<UpgradeTier,upgradePartCount> parts{};
+    bool operator==(const Tune&) const=default;
+};
+struct Setup {
+    float torque{}, finalDrive{}, dragArea{}, aeroTrim{}, consumption{}, rolling{};
+    float brakeTorque{}, grip{}, rainGrip{}, spring{}, shiftSeconds{};
+    UpgradeTier brakeTier{}, tireTier{}, suspensionTier{}, aeroTier{}, engineTier{}, gearboxTier{};
+    float rideOffset{}, brakeHeatCapacity=1.f;
+    float nitrousCapacity{},superchargerBoostBar{};
+};
+enum class TuneFormat { Maps, Parts, Nitrous, Supercharger };
+constexpr unsigned tunePartCount(TuneFormat format) {
+    switch (format) {
+    case TuneFormat::Maps: return 0u;
+    case TuneFormat::Parts: return unsigned(UpgradePart::Nitrous);
+    case TuneFormat::Nitrous: return unsigned(UpgradePart::Supercharger);
+    case TuneFormat::Supercharger: return upgradePartCount;
+    }
+    return 0u;
+}
+inline constexpr float nitrousFlowKgPerSecond=.23f;
+inline constexpr float nitrousTorqueBonus=.34f;
+inline constexpr float superchargerTorquePerBar=.58f;
+std::ostream& writeTune(std::ostream&,const Tune&,TuneFormat=TuneFormat::Supercharger);
+bool readTune(std::istream&,Tune&,TuneFormat=TuneFormat::Supercharger);
+Setup setupFor(const CarSpec&, Tune);
+float tunedPowerKw(const CarSpec&,const Setup&);
+float steeringFromStick(float);
+
+struct Control {
+    float throttle{}, brake{}, steer{}, handbrake{};
+    bool reverse{};
+    float overdrive{};
+    bool digitalSteering{};
+    bool holdAtRest{};
+};
+struct Wheel {
+    V3 mount{}, contact{}, normal{0,1,0};
+    float springLength{}, compression{}, normalLoad{}, omega{}, angle{}, steer{}, slip{}, skid{};
+    float slipRatio{},slipAngle{},gripUsed{},gripLimit{},brakePressure=1.f,temperature=.29f;
+    float deflection{},hydroplaning{},soil{},rutRumble{};
+    float groundSpeed{}, brakeTorque{}, parkingBrakeTorque{}, absRelease{};
+    float brakeHeat{};
+    SurfaceContact surface;
+    bool grounded{};
+    float contactBlend{};
+    float longitudinalForce{}, lateralForce{}, lateralSpeed{}, longitudinalSlipSpeed{};
+};
+struct TireFeedback {
+    float braking{}, handbrake{}, cornering{}, wheelspin{};
+};
+// Use the actual signed patch forces and sliding velocities for road sound and rubber.
+TireFeedback tireFeedback(const Wheel&, const CarSpec&, float servicePedal);
+enum class CrashPart : uint8_t { Hood, Wing, FrontBumper, RearBumper, RearDeck, LeftMirror, RightMirror, LeftSkirt, RightSkirt,
+    LeftHeadlight, RightHeadlight, LeftTaillight, RightTaillight, Windshield, LeftWindow, RightWindow, RearWindow,
+    LeftFrontWheel, RightFrontWheel, LeftRearWheel, RightRearWheel, Count };
+constexpr uint32_t crashPart(CrashPart panel) { return uint32_t{1}<<unsigned(panel); }
+constexpr uint32_t classicCrashParts=crashPart(CrashPart::Hood)|crashPart(CrashPart::Wing);
+constexpr uint32_t allCrashParts=crashPart(CrashPart::Count)-1u;
+constexpr uint32_t wheelCrashParts=allCrashParts&~(crashPart(CrashPart::LeftFrontWheel)-1u);
+struct PanelScar {
+    V3 center{}, offset{}, travel{};
+    float radius{}, abrasion{};
+    // Folding strength for the rendered mesh, derived from the saved dent depth.
+    float visualCrush() const;
+};
+struct Damage {
+    float body{}, engine{}, aero{}, alignment{};
+    std::array<float,4> tires{};
+    bool hoodLost{}, wingLost{};
+    uint32_t detached{};
+    std::array<PanelScar,8> scars{};
+    uint8_t scarCount{};
+    uint32_t missingParts() const {
+        return detached | (hoodLost?crashPart(CrashPart::Hood):0u) | (wingLost?crashPart(CrashPart::Wing):0u);
+    }
+    bool missing(CrashPart panel) const { return (missingParts() & crashPart(panel))!=0; }
+    void addScar(PanelScar scar);
+    // Strongest retained deformation around a mounting point in model coordinates.
+    V3 dentAt(V3 point,float reach) const;
+};
+struct AeroFlow {
+    float speed{}, forward = 1.f, vertical{};
+    float frontRideDelta{}, rearRideDelta{};
+    float spoilerDeployment{};
+};
+struct AeroLoads {
+    std::array<float,AeroPartCount> surfaces{};
+    float front{}, rear{}, drag{};
+    float downforce() const { return front+rear; }
+};
+V3 aeroCenter(const CarSpec&,AeroPart,float deployment);
+float aeroIncidence(const CarSpec&,const Setup&,AeroPart,float deployment);
+AeroLoads aerodynamicLoads(const CarSpec&, const Setup&, const Damage&, const AeroFlow&);
+
+struct Impact {
+    V3 point{}, normal{};
+    float severity{};
+    bool shedHood{}, shedWing{};
+    uint32_t detached{};
+    float scrape{};
+    V3 tangent{};
+};
+
+struct ChassisContact {
+    V3 point{}, normal{}, tangent{}, localPoint{};
+    float speed{};
+};
+
+class Vehicle {
+public:
+    Vehicle(jsd::PhysicsWorld&, CarClass, Tune, Color livery, float liters);
+    void place(jsd::PhysicsWorld&, const Track&, float s, float offset);
+    void place(jsd::PhysicsWorld&, V3 ground, V3 forward);
+    void restoreMotion(jsd::PhysicsWorld&,const jsd::BodyState&);
+    void apply(jsd::PhysicsWorld&, const TerrainSurface&, const Control&, float dt,V3 wind={});
+    Impact collide(const jsd::BodyState& before,V3 point,V3 inwardNormal,float normalSpeed,V3 tangentialVelocity={},
+        std::optional<V3> localContact={});
+    Impact scrape(V3 point,V3 inwardNormal,V3 tangent,float strength,std::optional<V3> localContact={});
+    void finishTick(jsd::PhysicsWorld& world) { previous = state; state = world.state(body); }
+    void setAutomatic(bool);
+    void applyTune(Tune);
+    void shift(int direction);
+    float longitudinalSpeed() const;
+    float steerRange() const;
+    float steeringLimit(float speedMps) const;
+    float integrity() const { return (1.f-damage.body)*100.f; }
+    float condition() const;
+    float healthPower() const;
+    float engineLoad() const; // Signed shaft torque normalized to the engine's peak torque.
+    bool missingWheel(unsigned i) const {
+        return damage.missing(static_cast<CrashPart>(unsigned(CrashPart::LeftFrontWheel)+i));
+    }
+    bool disabled() const { return fuel<=.001f || damage.engine>=.98f || damage.body>=.995f; }
+    float driveRatio() const;
+    const CarSpec& spec() const { return carSpec(model); }
+    V3 localWheel(unsigned wheel) const;
+    Mat4 pose(float alpha) const;
+    std::array<Wheel,4> interpolatedWheels(float alpha) const;
+
+    CarClass model;
+    Setup setup;
+    BodyStyle bodyStyle;
+    Color color;
+    jsd::Body body;
+    jsd::BodyState previous{}, state{};
+    std::array<Wheel,4> wheels{};
+    Damage damage;
+    ChassisContact groundStrike,groundScrape;
+    float fuel{}, rpm{}, throttle{}, brake{}, steering{}, impactFlash{};
+    float wheelSlip{}, speed{}, shiftTimer{}, tireHeat{.27f};
+    float downforce{}, spoilerDeployment{};
+    float bodyDirt{}, bodyWetness{}, bottoming{};
+    float sideslip{}, driftBlend{}, overdrive{}, stability{};
+    float nitrousKg{}, nitrousFlow{}, superchargerPressureBar{};
+    int gear{1};
+    bool automatic{true};
+
+private:
+    void drivetrain(const Control&, float dt);
+    float controlSteering(const Control&,V3 forward,V3 side,V3 up,float dt);
+    void suspension(jsd::PhysicsWorld&,const TerrainSurface&,float yawCorrection,float dt);
+    void aerodynamics(jsd::PhysicsWorld&, const Mat4&, V3 up, float dt,V3 wind);
+    void underbody(jsd::PhysicsWorld&, const TerrainSurface&, const Mat4&, V3 up);
+    std::array<float,2> rideDelta_{};
+    std::array<Wheel,4> previousWheels_{};
+    float wheelTick_{};
+    float motorTorque_{},keySteering_{},parkingBrake_{};
+    int pendingShift_{};
+    bool spoilerRaised_{};
+    bool parkingHold_{};
+    bool chassisOnGround_{};
+};
+}
