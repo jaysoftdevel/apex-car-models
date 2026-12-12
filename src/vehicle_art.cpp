@@ -1,5 +1,4 @@
 #include "vehicle_art.hpp"
-#include "vehicle_materials.hpp"
 #include "scene/windshield_glass.hpp"
 #include <frontier/platform.hpp>
 
@@ -10,6 +9,8 @@
 namespace relay {
 namespace {
 constexpr uint64_t parkedObject=1ull<<44;
+constexpr unsigned firstLamp=unsigned(CrashPart::LeftHeadlight);
+using vehicle_material::OpticalSurface;
 constexpr std::array panelNames{
     std::pair{"hood_trim",CrashPart::Hood}, std::pair{"wing",CrashPart::Wing}, std::pair{"wing_strut",CrashPart::Wing},
     std::pair{"bumper_front",CrashPart::FrontBumper}, std::pair{"bumper_rear",CrashPart::RearBumper},
@@ -30,10 +31,43 @@ struct ArtProfile {
     float speedometerTop=160.f*.44704f;
 };
 constexpr auto profile=ArtProfile{"LOD0/",{0.358f,0.521f,-0.235f},{1.f,0.91f,0.76f,1.f},220.f / 3.6f};
+
+void sealAlbedoMaps(jsd::SceneAsset& asset) {
+    std::vector<std::optional<int>> sealed(asset.images.size());
+    for (auto& material:asset.materials) {
+        const int index=material.albedo;
+        if (index<0) continue;
+        auto& replacement=sealed.at(index);
+        if (!replacement) {
+            replacement=index;
+            const auto& pixels=asset.images.at(index).rgba;
+            bool hasAlpha=false;
+            for (std::size_t channel=3u;channel<pixels.size() && !hasAlpha;channel+=4u)
+                hasAlpha=pixels[channel]!=255u;
+            if (hasAlpha) {
+                // A shared packed map may use alpha for data. Preserve that source and
+                // duplicate only the albedo of an image that actually needs repair.
+                const bool shared=std::ranges::any_of(asset.materials,[&](const auto& other) {
+                    return other.normal==index || other.orm==index || other.emissive==index;
+                });
+                if (shared) {
+                    replacement=static_cast<int>(asset.images.size());
+                    asset.images.push_back(asset.images.at(index));
+                }
+                auto& albedo=asset.images.at(*replacement).rgba;
+                for (std::size_t channel=3u;channel<albedo.size();channel+=4u) albedo[channel]=255u;
+            }
+        }
+        material.albedo=*replacement;
+    }
+}
+
 jsd::SceneAsset loadVehicleAsset(CarClass car) {
     if (!playableCar(car)) throw std::invalid_argument("The requested vehicle is not in the active fleet");
     const auto path=rf::executableDirectory()/"assets"/"vehicles"/(std::string(vehicleAssetStem(car))+".glb");
-    return jsd::loadGltf(path,{},jsd::MeshStorage::Indexed);
+    auto asset=jsd::loadGltf(path,{},jsd::MeshStorage::Indexed);
+    sealAlbedoMaps(asset);
+    return asset;
 }
 V3 attachment(CarClass car,V3 position) {
     position.z-=carSpec(car).massCenter();
@@ -82,7 +116,9 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
       lamps_(readVehicleLamps(asset,carSpec(car).massCenter())),
       model_(renderer,std::move(asset),profile.deferred,jsd::RigidTextureStorage::Compressed) {
     std::unordered_map<std::string,uint32_t> ids;
-    std::array<std::array<bool,5>,3> core{};
+    std::array<std::array<bool,5>,vehicleMeshLods> core{};
+    std::array<bool,vehicleMeshLods> cabins{};
+    std::array<std::array<bool,4>,vehicleMeshLods> lampLiners{};
     for (const auto& source:model_.parts()) {
         const std::string_view name=source.nodeName;
         if (name.size()<6 || !name.starts_with("LOD") || name[3]<'0' || name[3]>'2' || name[4]!='/')
@@ -96,6 +132,11 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
         if (const auto panel=std::find_if(panelNames.begin(),panelNames.end(),[&](const auto& entry) {
                 return group==entry.first;
             }); panel!=panelNames.end()) part.panel=panel->second;
+        if (group=="cabin") cabins[level]=true;
+        const auto lamp=unsigned(part.panel)-firstLamp;
+        if (lamp<lampLiners[level].size() && source.materialName=="Optical liner") lampLiners[level][lamp]=true;
+        if (source.material.alphaMode==gfx::AlphaMode::Blend)
+            part.optics=vehicle_material::opticalSurface(group,source.materialName,car==productionCar);
         if ((group.starts_with("wheel") || group.starts_with("brake")) &&
             group.size()==6 && group.back()>='0' && group.back()<='3') {
             part.corner=group.back()-'0';
@@ -121,9 +162,18 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
             if (existing==chassisToPart_.end()) chassisToPart_.push_back(inverse);
         }
     }
-    for (const auto& level:core)
-        if (!std::all_of(level.begin(),level.end(),[](bool present) { return present; }))
+    for (unsigned level=0;level<vehicleMeshLods;++level) {
+        if (!std::ranges::all_of(core[level],[](bool present) { return present; }))
             throw std::runtime_error("Vehicle GLB has an incomplete body or wheel set");
+        for (auto& part:lods_[level]) {
+            if (part.optics==OpticalSurface::Solid) continue;
+            const auto lamp=unsigned(part.panel)-firstLamp;
+            const auto& liners=lampLiners[level];
+            const bool backed=vehicle_material::cabinGlass(part.optics)?cabins[level]:
+                lamp<liners.size() && liners[lamp];
+            if (!backed) part.optics=OpticalSurface::Solid;
+        }
+    }
     if (ids.size()>=256u) throw std::runtime_error("Vehicle GLB exceeds its per-car draw ID range");
 }
 VehicleArt::~VehicleArt()=default;
@@ -168,19 +218,28 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     } else if (name=="Tire") {
         vehicle_material::rubber(material,look.wetness,look.dirt);
     } else if (name=="Vinyl" || name=="Textured trim") {
-        material.detail={205.f,.11f,.07f,.13f};
+        if (!material.normalTexture.value) material.detail={205.f,.11f,.07f,.13f};
         material.wetness=look.wetness*.20f;
         material.dust=look.dirt*.35f;
     } else if (name.starts_with("Carbon")) {
         vehicle_material::carbon(material,look.wetness,look.dirt);
     } else if (name=="Window") {
-        const bool front=part.panel==CrashPart::Windshield;
-        material.albedo.a=front?.065f:.09f;
+        const bool front=part.optics==OpticalSurface::Windshield;
+        const bool roof=part.optics==OpticalSurface::RoofGlass;
+        const bool smokedCanopy=car_==CarClass::MeridianR6 && (roof || part.optics==OpticalSurface::SideGlass);
+        material.albedo.a=front?.065f:roof?.27f:.15f;
         material.metallic=0.f;
         material.roughness=std::clamp(material.roughness,.083f,.13f);
         material.glassIOR=front?1.52f:1.50f;
         material.grazingOpacity=.06f;
         material.probeReflectionsOnly=true;
+        if (smokedCanopy) {
+            material.albedo.r*=.63f;
+            material.albedo.g*=.67f;
+            material.albedo.b*=.72f;
+            material.albedo.a=roof?.40f:.235f;
+            material.roughness=std::max(material.roughness,roof?.135f:.105f);
+        }
     } else if (name=="Head projector") {
         material.roughness=.19f;
         const auto lamp=headlightTint();
@@ -193,7 +252,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         material.emissive={intensity*lamp.r,intensity*lamp.g,intensity*lamp.b,1};
         material.roughness=std::max(.093f,material.roughness)+(1.f-lampOutput)*.26f;
         material.probeReflectionsOnly=true;
-        if (material.alphaMode==gfx::AlphaMode::Blend) {
+        if (part.optics==OpticalSurface::HeadCover) {
             material.glassIOR=1.49f;
             material.glassReflectance=0.f;
             material.grazingOpacity=.06f;
@@ -232,11 +291,15 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         material.subsurfaceRadius=.009f;
         material.subsurfaceColor={1.f,.11f,.039f,1.f};
         material.metallic=0.f;
-        if (material.alphaMode==gfx::AlphaMode::Blend) {
+        if (part.optics==OpticalSurface::TailCover) {
             material.glassIOR=1.49f;
             material.glassThickness=0.f;
         }
     }
+    // Let only backed panes and lenses transmit. Texture and vertex alpha cannot
+    // cut holes in a solid panel, even when the imported material is marked Mask or Blend.
+    if (part.optics==OpticalSurface::Solid) vehicle_material::seal(material);
+    else material.albedoTexture={}; // The pane's authored tint controls transmission uniformly.
     return material;
 }
 
@@ -285,7 +348,6 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         if (twist>0.f) hubs[i]=hubs[i]*turn({0,0,1},(i%2?.19f:-.19f)*twist);
         rotating[i]=hubs[i]*turn({1,0,0},wheel.angle);
     }
-    constexpr unsigned lampFirst=unsigned(CrashPart::LeftHeadlight);
     std::array<float,4> lamps{1.f,1.f,1.f,1.f};
     if (look.damage) {
         for (unsigned i=0;i<lamps.size();++i) lamps[i]=lampOutput(*look.damage,i%2,i<2,lod);
@@ -304,7 +366,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         const auto group=std::string_view(part.gpu->nodeName).substr(5);
         const auto panel=unsigned(part.panel);
         float lamp=1.f;
-        if (panel>=lampFirst && panel<lampFirst+lamps.size()) lamp=lamps[panel-lampFirst];
+        if (panel>=firstLamp && panel<firstLamp+lamps.size()) lamp=lamps[panel-firstLamp];
         if (part.panel==CrashPart::RearDeck) lamp=(lamps[2]+lamps[3])*.5f;
         gfx::Draw draw;
         draw.mesh=part.gpu->mesh;

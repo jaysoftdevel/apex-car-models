@@ -3,6 +3,7 @@
 #include "vehicle.hpp"
 #include "vehicle_fitment.hpp"
 #include "vehicle_lamps.hpp"
+#include "vehicle_materials.hpp"
 #include <jsd/assets.hpp>
 #include <memory>
 #include <optional>
@@ -57,6 +58,7 @@ private:
         unsigned speedSegment{};
         uint32_t id{};
         std::optional<unsigned> damageSpace;
+        vehicle_material::OpticalSurface optics=vehicle_material::OpticalSurface::Solid;
     };
     gfx::Material finish(const Part&,const VehicleLook&,float lampOutput=1.f) const;
     gfx::SurfaceDamageId damageMarks(std::span<const gfx::SurfaceMark>,unsigned space) const;

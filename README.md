@@ -23,3 +23,13 @@ blender -b --python tools/rework_calibrated_fleet.py -- /path/to/0.0.6/car-asset
 ```
 
 Generate an editable ground-level Blender scene with `tools/fleet_authoring.py`. Pass the revised GLB and the destination `.blend` path. Its optical locators remain editable with the chassis.
+
+## Fleet surface and finish bake
+
+Run the surface bake from the `apex-car-models` checkout with the calibrated Apex Relay 0.0.14 runtime fleet as input. Use Blender 4.3 or later with NumPy and SciPy.
+
+```bash
+blender -b --python-exit-code 1 --python tools/refine_fleet_surfaces.py -- /path/to/0.0.14/car-assets/assets/vehicles /path/to/refined-vehicles
+```
+
+The bake keeps the authored wheel mounts, lamp locators, and three geometry levels. It fairs the body panels, repairs missing tire UVs, and embeds small, tileable material maps. The paint textures control roughness while preserving the original color. Windows and fitted lamp covers retain their optical transmission. Solid materials use opaque coverage.
