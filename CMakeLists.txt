@@ -9,6 +9,7 @@ add_library(relay-vehicles STATIC
     src/vehicle_art.cpp
     src/vehicle_audio.cpp
     src/vehicle_fitment.cpp
+    src/vehicle_internals.cpp
     src/vehicle_lamps.cpp
     src/workshop.cpp)
 target_include_directories(relay-vehicles PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")

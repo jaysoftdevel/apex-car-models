@@ -114,6 +114,7 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
     : renderer_(renderer),car_(car),fitment_(car,asset),
       windshieldCorners_(scene_detail::frontGlassCorners(asset,carSpec(car).massCenter())),
       lamps_(readVehicleLamps(asset,carSpec(car).massCenter())),
+      internals_(renderer,carSpec(car),asset),
       model_(renderer,std::move(asset),profile.deferred,jsd::RigidTextureStorage::Compressed) {
     std::unordered_map<std::string,uint32_t> ids;
     std::array<std::array<bool,5>,vehicleMeshLods> core{};
@@ -174,7 +175,9 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
             if (!backed) part.optics=OpticalSurface::Solid;
         }
     }
-    if (ids.size()>=256u) throw std::runtime_error("Vehicle GLB exceeds its per-car draw ID range");
+    if (ids.size()+VehicleInternals::objectSlots>256u)
+        throw std::runtime_error("Vehicle GLB exceeds its per-car draw ID range");
+    internalIdBase_=static_cast<unsigned>(ids.size());
 }
 VehicleArt::~VehicleArt()=default;
 
@@ -304,7 +307,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
 }
 
 unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std::span<const Wheel> wheels,float distance,
-                      uint64_t objectId,bool priority,unsigned detail) {
+                      uint64_t objectId,bool priority,unsigned detail,const VehicleStructureView* view) {
     const auto& car=carSpec(car_);
     const int textureEdge=priority?4096:distance<30.f?1024:distance<70.f?512:256;
     if (requestedLook.drawInCamera) model_.requestTextures(textureEdge,distance*(priority?.30f:1.f));
@@ -328,6 +331,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
     if (!marks.empty()) marksBySpace[0]=chassisMarks;
 
     std::array<Mat4,4> hubs{},rotating{};
+    std::array<bool,4> exposedHubs{};
     for (unsigned i=0;i<4;++i) {
         const auto mount=car.wheelMount(i);
         const float rest=car.ride+wheelMountHeight-car.radius(i<2);
@@ -347,6 +351,11 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         hubs[i]=pose*rf::compose(hub)*turn({0,1,0},wheel.steer);
         if (twist>0.f) hubs[i]=hubs[i]*turn({0,0,1},(i%2?.19f:-.19f)*twist);
         rotating[i]=hubs[i]*turn({1,0,0},wheel.angle);
+        const auto wheelPart=static_cast<CrashPart>(unsigned(CrashPart::LeftFrontWheel)+i);
+        if (view && look.drawInCamera && (missing&crashPart(wheelPart))) {
+            const float radius=car.radius(i<2);
+            exposedHubs[i]=view->sees(hubs[i],{{},{.12f,radius*.66f,radius*.66f}},{i%2?1.f:-1.f,0,0});
+        }
     }
     std::array<float,4> lamps{1.f,1.f,1.f,1.f};
     if (look.damage) {
@@ -362,7 +371,8 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
             const auto mask=numeralSegments[(speed/place)%10u];
             if (!(mask & (1u<<part.speedSegment))) continue;
         }
-        if (part.panel!=CrashPart::Count && (missing&crashPart(part.panel))) continue;
+        const bool panelMissing=part.panel!=CrashPart::Count && (missing&crashPart(part.panel));
+        if (panelMissing && (part.corner<0 || part.rotates || !exposedHubs[unsigned(part.corner)])) continue;
         const auto group=std::string_view(part.gpu->nodeName).substr(5);
         const auto panel=unsigned(part.panel);
         float lamp=1.f;
@@ -371,6 +381,11 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         gfx::Draw draw;
         draw.mesh=part.gpu->mesh;
         draw.material=finish(part,look,lamp);
+        if (panelMissing) {
+            draw.material.castShadow=false;
+            draw.material.castLocalShadow=false;
+            draw.captureInReflections=false;
+        }
         draw.objectId=objectId+part.id;
         draw.captureInProbes=false;
         draw.drawInCamera=look.drawInCamera;
@@ -394,6 +409,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         draw.surfaceDamage={partDamage,partDamage.value!=0u && brittleSurface(draw.material,part.gpu->materialName)};
         renderer_.submit(draw);
     }
+    if (missing && view && look.drawInCamera) internals_.draw(chassis,*view,missing,objectId+internalIdBase_,chassisMarks);
     return lod;
 }
 
@@ -405,12 +421,12 @@ void VehicleArt::preloadParked(float distance,unsigned detail) {
     renderer_.preloadMeshes(meshes);
 }
 
-void VehicleArt::park(float distance,const VehicleLook& look,float rideOffset,unsigned detail) {
+void VehicleArt::park(float distance,const VehicleLook& look,float rideOffset,unsigned detail,const VehicleStructureView* view) {
     std::array<Wheel,4> wheels{};
     const auto& car=carSpec(car_);
     for (unsigned i=0;i<wheels.size();++i)
         wheels[i].springLength=car.ride+rideOffset+wheelMountHeight-car.radius(i<2);
-    draw(rf::compose({0,car.ride+rideOffset,car.massCenter()}),look,wheels,distance,parkedObject,true,detail);
+    draw(rf::compose({0,car.ride+rideOffset,car.massCenter()}),look,wheels,distance,parkedObject,true,detail,view);
 }
 
 void VehicleArt::fragment(const Mat4& pose,CrashPart panel,V3 pivot,std::span<const PanelScar> scars,Color paint,

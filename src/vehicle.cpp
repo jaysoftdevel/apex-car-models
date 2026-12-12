@@ -272,7 +272,8 @@ void Vehicle::apply(jsd::PhysicsWorld& world,const TerrainSurface& track,const C
     const float correction=controlSteering(input,axis(basis,{0,0,1}),axis(basis,{1,0,0}),up,dt);
     impactFlash=std::max(0.f,impactFlash-dt*1.7f);
     drivetrain(input,dt);
-    suspension(world,track,correction,dt);
+    const bool burnoutIntent=input.throttle>.86f && input.brake>.86f && !input.reverse && input.handbrake<.05f;
+    suspension(world,track,correction,dt,burnoutIntent);
     aerodynamics(world,basis,up,dt,wind);
     underbody(world,track,basis,up);
 

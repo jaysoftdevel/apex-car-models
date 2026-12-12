@@ -2,6 +2,7 @@
 
 #include "vehicle.hpp"
 #include "vehicle_fitment.hpp"
+#include "vehicle_internals.hpp"
 #include "vehicle_lamps.hpp"
 #include "vehicle_materials.hpp"
 #include <jsd/assets.hpp>
@@ -30,10 +31,11 @@ public:
     CarClass model() const { return car_; }
     const VehicleFitment& fitment() const { return fitment_; }
     unsigned draw(const Mat4& pose,const VehicleLook&,std::span<const Wheel> wheels,float distance,
-              uint64_t objectId,bool priority,unsigned detail=2);
+              uint64_t objectId,bool priority,unsigned detail=2,const VehicleStructureView* view=nullptr);
     void fragment(const Mat4& pose,CrashPart,V3 pivot,std::span<const PanelScar>,Color,const BodyStyle&,uint64_t objectId);
     void preloadParked(float distance,unsigned detail);
-    void park(float distance,const VehicleLook&,float rideOffset=0.f,unsigned detail=2);
+    void park(float distance,const VehicleLook&,float rideOffset=0.f,unsigned detail=2,
+              const VehicleStructureView* view=nullptr);
 
     // In chassis coordinates, relative to the physics origin.
     const VehicleLamp& lamp(VehicleLampKind kind,unsigned side,unsigned level) const {
@@ -68,9 +70,11 @@ private:
     VehicleFitment fitment_;
     std::optional<std::array<V3,4>> windshieldCorners_;
     VehicleLamps lamps_;
+    VehicleInternals internals_;
     jsd::GpuRigidModel model_;
     std::array<std::vector<Part>,vehicleMeshLods> lods_;
     std::vector<Mat4> chassisToPart_{Mat4::identity()};
     std::optional<Mat4> driverSteeringWheel_;
+    unsigned internalIdBase_{};
 };
 }

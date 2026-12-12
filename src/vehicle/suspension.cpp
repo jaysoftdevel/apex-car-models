@@ -33,7 +33,8 @@ TireFeedback tireFeedback(const Wheel& wheel,const CarSpec& car,float servicePed
     };
 }
 
-void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,float yawCorrection,float dt) {
+void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,float yawCorrection,float dt,
+                         bool burnoutIntent) {
     const auto& s=spec();
     const auto& treadModel=roadTires;
     const float mass=s.operatingMass(fuel);
@@ -134,6 +135,15 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
     const float rearStaticLoad=mass*gravity*(1.f-s.frontWeight)*.5f;
     const float rearOuterLoad=rearStaticLoad+.145f*mass*gravity;
     const float parkingEffort=parkingBrake_*rearOuterLoad*s.radius(false)*(1.29f*s.grip);
+    // Both pedals at a standstill allow a sufficiently powerful 2WD car to
+    // hold the free axle with its service brakes and spin the driven tires.
+    const bool rearDrive=s.frontDrive<.07f;
+    const float axleLoad=mass*gravity*(rearDrive?1.f-s.frontWeight:s.frontWeight)*.5f;
+    const float tireBreakaway=axleLoad*s.radius(!rearDrive)*setup.grip;
+    const float wheelTorque=.44f*setup.torque*driveRatio()*healthPower();
+    const float burnout=burnoutIntent && gear==1 && (rearDrive || s.frontDrive>.93f) && wheelTorque>1.16f*tireBreakaway?
+        smoothStep(.79f,.95f,throttle)*smoothStep(.80f,.95f,brake)*(1.f-smoothStep(.95f,2.4f,speed))*
+        (1.f-smoothStep(.05f,.25f,parkingBrake_)):0.f;
     for (unsigned i=0;i<wheels.size();++i) {
         auto& wheel=wheels[i];
         const bool front=i<2;
@@ -153,11 +163,21 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
             const float turning=rf::clamp(std::abs(wheel.slipAngle)/(surface.peakAngle*1.16f));
             const float reserve=std::sqrt(1.f-(.81f-.47f*poweredSlide)*turning*turning);
             const float torque=wheel.normalLoad*wheel.gripLimit*radius*reserve*(1.08f+.34f*poweredSlide-.64f*spin);
-            drive=driveDirection*std::min(std::abs(drive),torque);
+            drive=driveDirection*rf::mix(std::min(std::abs(drive),torque),std::abs(drive),burnout);
         }
         const float inertia=.82f+radius*radius*10.f*(s.tread(front)/.275f);
+        if (burnout>0.f && drive>0.f) {
+            // At a standstill the normal clutch coupling is weak, so enforce
+            // the gear's redline directly on the spinning wheels.
+            const float rpmPerOmega=driveRatio()*radToRpm;
+            const float wheelRpm=wheel.omega*rpmPerOmega;
+            drive*=1.f-smoothStep(s.redline*.91f,s.redline*1.035f,wheelRpm);
+            const float headroom=s.redline*1.035f/rpmPerOmega-wheel.omega;
+            drive=std::min(drive,std::max(0.f,headroom)*inertia/dt);
+        }
         const float fade=1.f-.12f*smoothStep(.77f,1.55f,wheel.brakeHeat);
-        const float rawBrake=missing?0.f:brakeEffort*(front?frontBias:1.f-frontBias)*fade;
+        const float brakeShare=rf::mix(front?frontBias:1.f-frontBias,front==rearDrive?.965f:.035f,burnout);
+        const float rawBrake=missing?0.f:brakeEffort*brakeShare*fade;
         const float parkingTorque=front || missing?0.f:parkingEffort;
         wheel.parkingBrakeTorque=parkingTorque;
         if (!wheel.grounded) {

@@ -262,7 +262,7 @@ public:
 private:
     void drivetrain(const Control&, float dt);
     float controlSteering(const Control&,V3 forward,V3 side,V3 up,float dt);
-    void suspension(jsd::PhysicsWorld&,const TerrainSurface&,float yawCorrection,float dt);
+    void suspension(jsd::PhysicsWorld&,const TerrainSurface&,float yawCorrection,float dt,bool burnoutIntent);
     void aerodynamics(jsd::PhysicsWorld&, const Mat4&, V3 up, float dt,V3 wind);
     void underbody(jsd::PhysicsWorld&, const TerrainSurface&, const Mat4&, V3 up);
     std::array<float,2> rideDelta_{};
