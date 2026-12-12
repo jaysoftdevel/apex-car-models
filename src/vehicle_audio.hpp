@@ -17,6 +17,7 @@ enum class RoadsideKind;
 inline constexpr unsigned vehicleAudioCars=8,vehicleAudioWheels=4;
 inline constexpr unsigned engineLayerLimit=12;
 inline constexpr unsigned roadLayerCount=3;
+inline constexpr float trafficRoadAudioRange=92.f;
 enum class VehicleEffect { Skid, Brake, Scrape, Wind, Rain, Light, Medium, Heavy, Countdown, Start,
     Rolling, Gravel, Spray, HornShort, HornLong, Count };
 enum class EngineTone : unsigned { Coast=1, Pull=2, Both=3 };
@@ -68,6 +69,7 @@ struct VehicleAudioPhysics {
     std::uint64_t identity{};
     rf::V3 inductionOffset{};
     float superchargerCapacityBar{};
+    bool ambientTraffic{};
 };
 struct ImpactAudioPhysics {
     rf::V3 position;
@@ -107,6 +109,7 @@ struct VehicleMixState {
     std::array<StereoGain,roadLayerCount> road{};
     StereoGain engine,scrape,induction,charger,bypass;
     float rpm{},power{},filter{},warmth{},bass{},doppler=1.f,roadPitch=1.f;
+    float roadCutoff=1.f;
     float intakeAir{},chargerHz{},idlePulse{},idleBody{};
     float neutral{},neutralFilter{};
     unsigned profile=~0u;
@@ -168,10 +171,12 @@ private:
         jsd::audio::OnePole neutralTone;
         std::array<TireVoice,vehicleAudioWheels> tires{};
         std::array<LoopVoice,roadLayerCount> road;
+        std::array<jsd::audio::OnePole,2> roadTone;
         jsd::audio::PcmVoice scrape;
         StereoGain engineGain,scrapeGain,scrapeStep,last,tail,intakeGain,chargerGain,bypassGain;
         double cycles{};
         float rpm{},power{},alpha{},warmth{},bass{},doppler=1.f,roadPitch=1.f;
+        float roadCutoff=1.f;
         float intakeAir{},chargerPhase{},chargerHz{},airSlow{},airFast{},combustionDrift{},idlePulse{},idleBody{};
         float neutral{},neutralAlpha{};
         std::uint32_t noise=1u;

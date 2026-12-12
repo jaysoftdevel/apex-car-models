@@ -758,28 +758,50 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
                 control.liftArmed=false;
             }
         }
-        if (detail<audible) continue;
+        const float roadDetail=car.ambientTraffic?1.f-ease(46.f,trafficRoadAudioRange,distance):detail;
+        if (roadDetail<audible && detail<audible) continue;
+
+        const bool exteriorThroughGlass=car.ambientTraffic && physics.cabin;
+        const float glassGain=exteriorThroughGlass?.64f:1.f;
+        if (car.ambientTraffic) {
+            const float cutoffHz=rf::mix(14500.f,3600.f,ease(8.f,trafficRoadAudioRange,distance));
+            target.roadCutoff=jsd::audio::OnePole::coefficient(cutoffHz*(exteriorThroughGlass?.38f:1.f),rate_);
+        }
 
         float roadSpeed=0.f;
         for (unsigned wheel=0;wheel<car.tires.size();++wheel) {
             const auto& tire=car.tires[wheel];
             const float slip=unit(tire.slip);
             const float rolling=std::max(0.f,finite(tire.rollingSpeed));
-            const float wet=ease(.00010f,.0042f,finite(tire.waterDepth));
+            const float waterDepth=finite(tire.waterDepth);
+            const float wet=car.ambientTraffic?ease(.00004f,.00034f,waterDepth):ease(.00010f,.0042f,waterDepth);
             const float loose=unit(tire.loose),rough=unit(tire.roughness);
             const float absorption=(1.f-.44f*wet)*(1.f-.65f*loose)*(cabin?.60f:1.f);
-            const auto spatialGain=spatial(tire.position-physics.listener,right,15.f,audibleRange*detail);
+            const auto tireRelative=tire.position-physics.listener;
+            const auto spatialGain=spatial(tireRelative,right,15.f,audibleRange*detail*glassGain);
             const float absRelease=unit(tire.absRelease);
             target.tires[wheel]={scale(spatialGain,.18f*ease(.15f,.85f,slip)*absorption),
                 scale(spatialGain,.115f*unit(tire.brakingForce)*(1.f-.21f*absRelease)*(cabin?.65f:1.f)),
                 .83f+.29f*slip+.18f*ease(3.f,36.f,rolling),.89f+.27f*ease(1.f,39.f,rolling)-.07f*absRelease};
-            const float contact=unit(tire.contactLoad)*ease(.8f,43.f,rolling)*.25f*(cabin?.52f:1.f);
-            add(target.road[0],contact*.31f*(.67f+.44f*rough)*(1.f-.55f*loose)*(1.f-.51f*wet),spatialGain);
-            add(target.road[1],contact*.41f*loose*(.45f+.55f*rough),spatialGain);
-            add(target.road[2],contact*.43f*wet*(.51f+.49f*ease(5.f,34.f,rolling)),spatialGain);
+            if (car.ambientTraffic) {
+                const auto roadGain=spatial(tireRelative,right,17.f,roadDetail*glassGain);
+                const float contact=unit(tire.contactLoad)*ease(.55f,26.f,rolling)*.25f;
+                const float standingWater=ease(.00020f,.0032f,waterDepth);
+                // A thin film remains audible as the street dries. Deeper water adds spray at road speed.
+                const float displaced=(.64f*wet+.36f*standingWater)*ease(2.2f,22.f,rolling)*(1.f-.76f*loose);
+                add(target.road[0],contact*.32f*(.55f+.60f*rough)*(1.f-.64f*loose)*(1.f-.28f*wet),roadGain);
+                add(target.road[1],contact*.48f*loose*(.48f+.52f*rough)*(1.f-.45f*wet),roadGain);
+                add(target.road[2],contact*.80f*displaced,roadGain);
+            } else {
+                const float contact=unit(tire.contactLoad)*ease(.8f,43.f,rolling)*.25f*(cabin?.52f:1.f);
+                add(target.road[0],contact*.31f*(.67f+.44f*rough)*(1.f-.55f*loose)*(1.f-.51f*wet),spatialGain);
+                add(target.road[1],contact*.41f*loose*(.45f+.55f*rough),spatialGain);
+                add(target.road[2],contact*.43f*wet*(.51f+.49f*ease(5.f,34.f,rolling)),spatialGain);
+            }
             roadSpeed=std::max(roadSpeed,rolling);
         }
         target.roadPitch=.74f+.74f*ease(1.f,53.f,roadSpeed);
+        if (car.ambientTraffic) target.roadPitch*=target.doppler;
         target.scrape=spatial(car.scrapePosition-physics.listener,right,16.f,
             audibleRange*detail*.51f*ease(.55f,18.f,car.scrapeSpeed));
     }
@@ -972,6 +994,7 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
             activeRoad[roadCount++]=i;
         else voice.road[i].gain={};
     }
+    const bool roadFiltered=target.roadCutoff<1.f || voice.roadCutoff<1.f;
     const bool intakeActive=engineActive && profile->voicing.firingOrder &&
         level(target.induction)+level(voice.intakeGain)>audible;
     if (!intakeActive) voice.intakeGain={};
@@ -1122,12 +1145,19 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
         }
         if (roadCount) {
             smooth(voice.roadPitch,target.roadPitch,smoothPitch_);
+            StereoGain filteredRoad{};
+            auto& roadOutput=roadFiltered?filteredRoad:output;
             for (unsigned j=0;j<roadCount;++j) {
                 const auto layer=activeRoad[j];
                 auto& road=voice.road[layer];
                 const auto& pcm=effect(roadEffects[layer]);
                 smooth(road.gain,target.road[layer],smoothLoad_);
-                add(output,road.playback.next(pcm,double(pcm.sampleRate)*inverseRate_*voice.roadPitch,true),road.gain);
+                add(roadOutput,road.playback.next(pcm,double(pcm.sampleRate)*inverseRate_*voice.roadPitch,true),road.gain);
+            }
+            if (roadFiltered) {
+                smooth(voice.roadCutoff,target.roadCutoff,smoothPitch_);
+                output.left+=voice.roadTone[0].process(filteredRoad.left,voice.roadCutoff);
+                output.right+=voice.roadTone[1].process(filteredRoad.right,voice.roadCutoff);
             }
         }
         if (intakeActive) {

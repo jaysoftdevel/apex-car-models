@@ -26,11 +26,10 @@ constexpr std::array panelNames{
 };
 struct ArtProfile {
     std::string_view deferred;
-    V3 driverEye;
     Color headlightTint;
     float speedometerTop=160.f*.44704f;
 };
-constexpr auto profile=ArtProfile{"LOD0/",{0.358f,0.521f,-0.235f},{1.f,0.91f,0.76f,1.f},220.f / 3.6f};
+constexpr auto profile=ArtProfile{"LOD0/",{1.f,0.91f,0.76f,1.f},220.f / 3.6f};
 
 void sealAlbedoMaps(jsd::SceneAsset& asset) {
     std::vector<std::optional<int>> sealed(asset.images.size());
@@ -68,10 +67,6 @@ jsd::SceneAsset loadVehicleAsset(CarClass car) {
     auto asset=jsd::loadGltf(path,{},jsd::MeshStorage::Indexed);
     sealAlbedoMaps(asset);
     return asset;
-}
-V3 attachment(CarClass car,V3 position) {
-    position.z-=carSpec(car).massCenter();
-    return position;
 }
 Mat4 turn(V3 axis,float angle) {
     const auto v=axis*std::sin(angle*.5f);
@@ -112,6 +107,7 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car)
 
 VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asset)
     : renderer_(renderer),car_(car),fitment_(car,asset),
+      driver_(measureDriverFit(car,asset,fitment_)),
       windshieldCorners_(scene_detail::frontGlassCorners(asset,carSpec(car).massCenter())),
       lamps_(readVehicleLamps(asset,carSpec(car).massCenter())),
       internals_(renderer,carSpec(car),asset),
@@ -151,8 +147,6 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
             part.speedSegment=unsigned(group[7]-'0');
         }
         if (group=="body") core[level][0]=true;
-        if (group=="steering" && !driverSteeringWheel_)
-            driverSteeringWheel_=rf::compose({0,0,-carSpec(car_).massCenter()})*source.transform;
         // Every chassis-mounted mesh participates, including the cabin and
         // small instruments. Wheel/brake meshes use their suspended hubs.
         if (part.corner<0) {
@@ -364,6 +358,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
     constexpr std::array<unsigned,10> numeralSegments{0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
     constexpr std::array<unsigned,3> digitPlace{100,10,1};
     const auto speed=unsigned(rf::clamp(look.speed*3.6f+.5f,0.f,999.f));
+    std::optional<Mat4> steering;
     for (const auto& part:lods_[lod]) {
         if (part.speedPlace>=0) {
             const unsigned place=digitPlace[unsigned(part.speedPlace)];
@@ -395,8 +390,12 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
             draw.modelMatrix=part.rotates?rotating[corner]:hubs[corner];
             if (part.gpu->materialName=="Tire" && !wheels.empty())
                 draw.tireContact={car.radius(corner<2),wheels[corner].deflection};
-        } else if (group=="steering") {
-            draw.modelMatrix=*draw.modelMatrix*turn({0,0,1},steeringWheelAngle(look.steering));
+        } else if (group=="steering" && look.steering!=0.f) {
+            if (!steering) {
+                const auto rotation=turn({0,0,1},steeringWheelAngle(look.steering));
+                steering=driver_.rim?driver_.rim->fromPlane*rotation*driver_.rim->toPlane:rotation;
+            }
+            draw.modelMatrix=*draw.modelMatrix * *steering;
         } else if ((group=="wing" || group=="wing_strut") && car.aero.activeRearWing) {
             const float deployment=rf::clamp(look.spoilerDeployment);
             draw.modelMatrix=chassis*rf::compose({0,.087f*deployment,0})*part.gpu->transform;
@@ -454,15 +453,6 @@ void VehicleArt::fragment(const Mat4& pose,CrashPart panel,V3 pivot,std::span<co
     }
 }
 
-V3 VehicleArt::driverEye() const {
-    if (car_==productionCar) return attachment(car_,profile.driverEye);
-    const auto& spec=carSpec(car_);
-    if (driverSteeringWheel_) {
-        const auto hub=rf::transformPoint(*driverSteeringWheel_,{});
-        return {hub.x,std::min(hub.y+.22f,spec.height-spec.ride-.13f),hub.z-.42f};
-    }
-    return attachment(car_,{spec.width*.20f,spec.height*.82f-spec.ride,-spec.length*.053f});
-}
 V3 VehicleArt::deformedPoint(const Damage& damage,V3 point) const {
     if (!damage.scarCount) return point;
     SurfaceMarks storage;

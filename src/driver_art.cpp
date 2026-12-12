@@ -207,6 +207,19 @@ Mesh grippingHand(float side) {
 Mat4 aroundX(float angle) {
     return rf::compose({}, {std::sin(angle*.5f),0,0,std::cos(angle*.5f)});
 }
+
+V3 seatedElbow(V3 shoulder,V3 wrist,float side,float stature) {
+    const auto arm=wrist-shoulder;
+    const float reach=std::max(.03f,rf::length(arm));
+    const auto direction=arm/reach;
+    const float armSize=rf::mix(.90f,1.f,smooth((stature-.74f)/.32f));
+    const float upper=std::max(.307f*armSize,reach*.515f+.014f);
+    const float fore=std::max(.291f*armSize,reach*.485f+.014f);
+    const float midpoint=(upper*upper-fore*fore+reach*reach)/(2.f*reach);
+    const float bend=std::sqrt(std::max(0.f,upper*upper-midpoint*midpoint));
+    const auto down=rf::normalized(rf::projectOnPlane({side*.32f,-1.f,-.29f},direction));
+    return shoulder+direction*midpoint+down*bend;
+}
 }
 
 DriverArt::DriverArt(gfx::Renderer& renderer) : renderer_(renderer) {
@@ -267,38 +280,63 @@ void DriverArt::draw(const VehicleArt& car,const Mat4& pose,const VehicleLook& l
     const float turn=rf::clamp(look.steering*1.8f,-1.f,1.f);
     const float phase=time*2.15f+float(style)*1.579f;
     const float yaw=turn*.27f+(look.reverse?.22f:0.f)+std::sin(phase*.42f)*.029f;
-    const auto eye=car.driverEye();
-    const auto head=eye+V3{turn*.018f,-.054f+std::sin(phase)*.003f, (player?.019f:.055f)+look.brake*.031f};
-    const auto collar=head+V3{0,-.146f,.017f};
-    const auto torso=objectBasis(collar,yaw*.18f)*aroundX(player?-.285f+look.brake*.095f:-.087f);
+    const auto& fit=car.driverFit();
+    const float stature=fit.stature;
+    const auto head=fit.spine(.503f,look.brake)+V3{turn*.011f,std::sin(phase)*.003f,0};
+    const auto collar=fit.spine(.370f,look.brake);
+    const auto torso=objectBasis(collar,yaw*.13f)*aroundX(fit.backAngle(look.brake))*
+        rf::compose({}, {},{rf::mix(1.f,stature,.38f),stature,rf::mix(1.f,stature,.44f)});
     const unsigned lod=distance<nearRange[detail]?0u:1u;
     if (!cockpit) {
-        submit(player && lod==0?torso_[eye.x>0.f?1u:0u]:torsoFar_,jacket,torso,0);
-        submit(raceDriver?helmet_[lod]:civilian_[player?lod:1u],face,objectBasis(head,yaw)*aroundX(.018f+look.brake*.053f),1);
+        submit(player && lod==0?torso_[fit.hips.x>0.f?1u:0u]:torsoFar_,jacket,torso,0);
+        submit(raceDriver?helmet_[lod]:civilian_[player?lod:1u],face,
+            objectBasis(head,yaw)*aroundX(.018f+look.brake*.053f)*rf::compose({}, {},{stature,stature,stature}),1);
         if (player && lod==0) {
             gfx::Material skin=face;
             skin.albedo=complexions[style];
             skin.roughness=.73f;
-            submit(neck_,skin,limbBasis(collar,head+V3{0,-.076f,-.028f},.082f,.081f),8);
+            submit(neck_,skin,limbBasis(collar,head+V3{0,-.076f,-.028f}*stature,.082f*stature,.081f*stature),8);
         }
     }
 
-    const auto& wheel=car.driverSteeringWheel();
+    if (player && lod==0) {
+        auto trousers=jacket;
+        trousers.albedo={.095f,.113f,.127f,1};
+        auto shoe=trousers;
+        shoe.albedo={.047f,.051f,.058f,1};
+        // The pelvis shell reaches the measured cushion, closing the gap
+        // between the torso and thighs while the knee joints stay uncompressed.
+        const float hipWidth=rf::mix(.276f,.307f,smooth((stature-.74f)/.32f));
+        submit(limb_,trousers,rf::compose(fit.hips+V3{0,0,.009f},{},{hipWidth,.172f,.249f}),15u);
+        for (unsigned side=0;side<fit.heels.size();++side) {
+            const float sign=side==0?-1.f:1.f;
+            const auto hip=fit.hips+V3{sign*.082f,0,.009f};
+            const auto heel=fit.heels[side];
+            const float legroom=smooth((heel.z-hip.z-.54f)/.32f);
+            const auto knee=rf::mix(hip,heel,.49f)+V3{sign*.013f,rf::mix(.247f,.174f,legroom)*stature,0};
+            const unsigned id=9u+side*3u;
+            submit(limb_,trousers,limbBasis(hip,rf::mix(hip,knee,1.10f),.148f,.145f),id);
+            submit(limb_,trousers,limbBasis(rf::mix(knee,hip,.13f),heel+V3{0,.028f,.018f},.098f,.104f),id+1u);
+            const float brakePitch=side==0?.060f*look.brake:0.f;
+            submit(limb_,shoe,limbBasis(heel-V3{0,.012f,.026f},heel+V3{0,.039f+brakePitch,.182f},.087f,.076f),id+2u);
+        }
+    }
+
+    const auto& wheel=fit.rim;
     if ((!cockpit && lod!=0) || !wheel) return;
     gfx::Material hands=face;
     if (raceDriver) hands.albedo={.22f,.24f,.27f,1};
     hands.roughness=.76f;
-    // Set the hand basis in the same rotating space as the wheel mesh.
-    const float halfTurn=VehicleArt::steeringWheelAngle(look.steering)*.5f;
-    const auto grips=*wheel*rf::compose({}, {0,0,std::sin(halfTurn),std::cos(halfTurn)});
+    // At full lock the driver lets the rim slide rather than crossing both arms.
+    const float halfTurn=std::clamp(VehicleArt::steeringWheelAngle(look.steering),-1.10f,1.10f)*.5f;
+    const auto grips=wheel->chassis*rf::compose({}, {0,0,std::sin(halfTurn),std::cos(halfTurn)});
     for (const float side:{-1.f,1.f}) {
         const float grip=side*(player?1.54f:1.12f);
         const V3 radial{std::sin(grip),std::cos(grip),0};
-        const auto gripPoint=radial*.144f;
+        const auto gripPoint=radial*wheel->radius;
         const V3 wrist=rf::transformPoint(grips,gripPoint-radial*.028f+V3{0,0,-.038f});
         const V3 shoulder=rf::transformPoint(torso,{side*.145f,-.066f,.004f});
-        auto elbow=rf::mix(shoulder,wrist,.41f)+V3{side*.045f,player?-.106f:-.081f,-.027f};
-        elbow.x=rf::clamp(elbow.x,-.60f,.60f);
+        const auto elbow=seatedElbow(shoulder,wrist,side,stature);
         const unsigned part=side<0.f?2u:5u;
         if (!cockpit) submit(limb_,jacket,limbBasis(shoulder,rf::mix(shoulder,elbow,1.12f),.092f,.094f),part);
         submit(limb_,jacket,limbBasis(rf::mix(elbow,shoulder,.12f),rf::mix(elbow,wrist,1.055f),.073f,.069f),part+1u);

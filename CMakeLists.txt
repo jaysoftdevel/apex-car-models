@@ -1,5 +1,6 @@
 add_library(relay-vehicles STATIC
     src/driver_art.cpp
+    src/driver_fit.cpp
     src/paint_finishes.cpp
     src/vehicle.cpp
     src/vehicle/aerodynamics.cpp

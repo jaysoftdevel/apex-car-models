@@ -1,5 +1,6 @@
 #pragma once
 
+#include "driver_fit.hpp"
 #include "vehicle.hpp"
 #include "vehicle_fitment.hpp"
 #include "vehicle_internals.hpp"
@@ -41,10 +42,10 @@ public:
     const VehicleLamp& lamp(VehicleLampKind kind,unsigned side,unsigned level) const {
         return lamps_[level][unsigned(kind)][side];
     }
-    V3 driverEye() const;
+    V3 driverEye() const { return driver_.eyes; }
+    const DriverFit& driverFit() const { return driver_; }
     const std::optional<std::array<V3,4>>& windshieldCorners() const { return windshieldCorners_; }
     V3 deformedPoint(const Damage&,V3 chassisPoint) const;
-    const std::optional<Mat4>& driverSteeringWheel() const { return driverSteeringWheel_; }
     static float steeringWheelAngle(float steering) { return -steering*5.2f; }
     Color headlightTint() const;
     float lampOutput(const Damage&,unsigned side,bool front,unsigned level) const;
@@ -68,13 +69,13 @@ private:
     gfx::Renderer& renderer_;
     CarClass car_;
     VehicleFitment fitment_;
+    DriverFit driver_;
     std::optional<std::array<V3,4>> windshieldCorners_;
     VehicleLamps lamps_;
     VehicleInternals internals_;
     jsd::GpuRigidModel model_;
     std::array<std::vector<Part>,vehicleMeshLods> lods_;
     std::vector<Mat4> chassisToPart_{Mat4::identity()};
-    std::optional<Mat4> driverSteeringWheel_;
     unsigned internalIdBase_{};
 };
 }
