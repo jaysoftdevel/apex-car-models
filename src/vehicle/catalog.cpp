@@ -145,17 +145,19 @@ constexpr CarSpec nissan350z{
     "flint-35", "FLINT 35"
 };
 constexpr CarSpec classicHatchback{
-    "Gritline 16", "CITY HATCH", "FWD / 1.6L I4 / 5MT", "Lightweight three-door hatch with a naturally aspirated four-cylinder.", "Gritline 16 vehicle calibration",
-    {0.482f,0.029f,0.066f,1.f}, 985.f,128.f,3450.f,66.2f,5550.f,790.f,6300.f,
+    "Gritline 16", "USED CITY HATCH", "FWD / 1.6L I4 / 5MT",
+    "A high-mileage three-door with faded maroon paint, a primer fender and a modest 66 kW four-cylinder.",
+    "Gritline 16 used vehicle calibration",
+    {0.335f,0.045f,0.062f,1.f}, 985.f,128.f,3450.f,66.2f,5550.f,790.f,6300.f,
     4.06f,3.18f,1.f,0.616f,
     4.f,1.69f,1.434f,2.49f,0.755f,0.345f,0.563f,
     {1.418f,1.418f},{0.287f,0.287f},{0.185f,0.185f},
-    26300.f,0.918f,1550.f,0.664f,49.f,
+    24600.f,0.890f,1475.f,0.670f,49.f,
     {3.455f,1.94f,1.286f,0.912f,0.745f},5,4,0.2f,
     false,35.f,
     {{{{1.88f,-0.017f,0.009f,0.61f},{0.37f,0.13f,0.43f,0.16f},{1.57f,0.051f,-0.02f,0.13f},{0.29f,0.13f,-0.41f,0.18f},{0.f,0.f,0.f,0.f}}},0.134f,false},
     {{1.f,1.055f,1.137f,1.22f},0.94f,{0.381f,0.381f},
-      {0.252f,0.232f},180.f / 3.6f},
+      {0.252f,0.232f},169.f / 3.6f},
     "gritline-16", "GRITLINE 16"
 };
 constexpr CarSpec audiRs7{
@@ -337,10 +339,6 @@ bool readTune(std::istream& in,Tune& tune,TuneFormat format) {
         if (!(in>>tier) || tier>=upgradeTiers.size()) return false;
         loaded.parts[i]=static_cast<UpgradeTier>(tier);
     }
-    for (const auto part:{UpgradePart::Nitrous,UpgradePart::Supercharger}) {
-        auto& installed=loaded.parts[unsigned(part)];
-        if (installed!=UpgradeTier::Performance) installed=UpgradeTier::Factory;
-    }
     tune=loaded;
     return true;
 }
@@ -356,8 +354,9 @@ Setup setupFor(const CarSpec& spec,Tune tune) {
     const auto engine=tier(UpgradePart::Engine),gearbox=tier(UpgradePart::Transmission),brakes=tier(UpgradePart::Brakes);
     const auto tires=tier(UpgradePart::Tires),suspension=tier(UpgradePart::Suspension),body=tier(UpgradePart::Aero);
     const auto factoryBoost=spec.upgrades.superchargerBoostBar;
-    const float chargerBoost=!spec.electric && tier(UpgradePart::Supercharger)==unsigned(UpgradeTier::Performance)
-        ? (spec.turbo?.26f:.42f) : 0.f;
+    const unsigned charger=tier(UpgradePart::Supercharger);
+    const float chargerBoost=spec.electric?0.f:spec.turbo?
+        std::array{0.f,.13f,.26f,.37f}[charger]:std::array{0.f,.22f,.42f,.57f}[charger];
     return {
         spec.torque*outputs[p]*mapping[e]*spec.upgrades.engineOutput[engine],
         spec.finalDrive*ratios[p]*(e==2?.965f:1)*std::array{1.f,1.027f,1.059f,1.087f}[gearbox],
@@ -375,7 +374,7 @@ Setup setupFor(const CarSpec& spec,Tune tune) {
         static_cast<UpgradeTier>(engine),static_cast<UpgradeTier>(gearbox),
         -std::array{0.f,.011f,.022f,.033f}[suspension]*rf::clamp(spec.aero.floorClearance/.13f,.38f,1.f),
         std::array{1.f,1.14f,1.28f,1.55f}[brakes],
-        !spec.electric && tier(UpgradePart::Nitrous)==unsigned(UpgradeTier::Performance)?2.30f:0.f,
+        spec.electric?0.f:std::array{0.f,.90f,2.30f,3.80f}[tier(UpgradePart::Nitrous)],
         factoryBoost>0.f?factoryBoost:chargerBoost
     };
 }

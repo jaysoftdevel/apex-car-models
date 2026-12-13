@@ -23,7 +23,7 @@ constexpr std::array mounts{
 
 bool bodySkin(std::string_view material) {
     constexpr std::array shell{"Black","Carbon","Carbon body","Carbon roof","Carbon matte","Carbon weave",
-        "Coated trim","Gloss trim","Graphite trim","Matte trim","Satin exterior","Satin hood",
+        "Coated trim","Gloss trim","Graphite trim","Matte trim","Repair primer","Satin exterior","Satin hood",
         "Satin trim","Textured trim","Trim","Vinyl"};
     return material.starts_with("Paint") || std::ranges::find(shell,material)!=shell.end();
 }
@@ -119,9 +119,8 @@ VehicleFitment::VehicleFitment(CarClass model,const jsd::SceneAsset& asset)
     const auto height=[](V3 p) { return V3{p.x,p.z,p.y}; };
     const auto lateral=[](V3 p,float sign) { return V3{p.z,p.y,p.x*sign}; };
     const auto longitudinal=[](V3 p,float sign) { return V3{p.x,p.y,p.z*sign}; };
-    const bool bakedMirrors=model==CarClass::ClassicHatchback || model==CarClass::HondaCivicFk8;
-    const float bakedY=model==CarClass::ClassicHatchback?.296f:.506f;
-    const float bakedZ=model==CarClass::ClassicHatchback?.433f:.558f;
+    const bool bakedMirrors=model==CarClass::HondaCivicFk8;
+    constexpr float bakedY=.506f,bakedZ=.558f;
     std::vector<V3> points;
     for (std::size_t i=0;i<asset.nodes.size();++i) {
         const auto& node=asset.nodes[i];
@@ -170,7 +169,7 @@ VehicleFitment::VehicleFitment(CarClass model,const jsd::SceneAsset& asset)
                     const auto bank=std::abs(point.x)<car.width*.16f?1u:point.x<0.f?0u:2u;
                     exhausts_[bank].add(point);
                 }
-                // These two GLBs bake their mirrors into the body node.
+                // This legacy GLB bakes its mirrors into the body node.
                 if (bakedMirror && std::abs(point.x)>car.width*.48f && std::abs(point.y-bakedY)<.065f &&
                     std::abs(point.z-bakedZ)<.093f) {
                     const auto mirror=point.x<0.f?CrashPart::LeftMirror:CrashPart::RightMirror;

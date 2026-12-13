@@ -87,7 +87,7 @@ constexpr std::array integratedPanels{
     uint32_t{0},           // Corvette C7
     skirts,               // GR Supra
     uint32_t{0},           // 350Z
-    mirrors|skirts,       // Classic hatchback
+    skirts,               // Gritline 16
     deck|skirts,          // RS7 Sportback
     skirts,               // Prelude
     skirts,               // Corolla

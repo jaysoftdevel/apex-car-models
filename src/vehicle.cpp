@@ -85,10 +85,10 @@ void Vehicle::restoreMotion(jsd::PhysicsWorld& world,const jsd::BodyState& saved
 }
 void Vehicle::setAutomatic(bool enabled) { automatic=enabled || spec().electric; pendingShift_=0; }
 void Vehicle::applyTune(Tune tune) {
-    const bool hadBottle=setup.nitrousCapacity>0.f;
+    const bool hadBottle=hasNitrous();
     setup=setupFor(spec(),tune);
     nitrousKg=hadBottle?std::min(nitrousKg,setup.nitrousCapacity):setup.nitrousCapacity;
-    nitrousFlow=0.f;
+    nitrousFlow=overdrive=0.f;
     superchargerPressureBar=std::min(superchargerPressureBar,setup.superchargerBoostBar);
 }
 void Vehicle::shift(int direction) { if (!automatic) pendingShift_=direction; }
@@ -141,6 +141,7 @@ std::array<Wheel,4> Vehicle::interpolatedWheels(float alpha) const {
 }
 void Vehicle::drivetrain(const Control& input,float dt) {
     const auto& s=spec();
+    nitrousFlow=0.f;
     const float longSpeed=longitudinalSpeed();
     const float frontOmega=(wheels[0].omega+wheels[1].omega)*.5f;
     const float rearOmega=(wheels[2].omega+wheels[3].omega)*.5f;
@@ -233,8 +234,7 @@ void Vehicle::drivetrain(const Control& input,float dt) {
     const float speedGovernor=speedLimit>0.f && gear>0?1.f-smoothStep(speedLimit-1.6f,speedLimit,longSpeed):1.f;
     const float limiter=rf::clamp((s.redline*1.015f-rpm)/(s.redline*.045f))*speedGovernor;
     const float engineBrake=ratio!=0.f && std::abs(longSpeed)>1.4f ? (17.f+30.f*r)*(1.f-throttle) : 0.f;
-    nitrousFlow=0.f;
-    if (nitrousKg>0.f && gear>0 && shiftTimer<=0.f && !disabled() && !input.reverse && input.overdrive>0.f) {
+    if (hasNitrous() && nitrousKg>0.f && gear>0 && shiftTimer<=0.f && !disabled() && !input.reverse && input.overdrive>0.f) {
         const float demand=std::min(overdrive,rf::clamp(input.overdrive))*smoothStep(.38f,.69f,throttle)*limiter;
         const float fuelRate=nitrousFlowKgPerSecond*dt;
         const float used=std::min(nitrousKg,demand*fuelRate);
@@ -343,9 +343,13 @@ float Vehicle::controlSteering(const Control& input,V3 forward,V3 side,V3 up,flo
     const float steerInput=keySteering_;
     const float steeringDemand=smoothStep(.022f,.29f,std::abs(steerInput));
     const float pedal=rf::clamp(input.throttle);
-    const float request=disabled()?0.f:rf::clamp(input.overdrive)*contact*smoothStep(.09f,.37f,pedal)*
-        (1.f-smoothStep(.15f,.61f,brake));
-    overdrive=approach(overdrive,request,request>overdrive?4.8f:7.5f,dt);
+    if (hasNitrous() && nitrousKg>0.f && !disabled()) {
+        const float request=rf::clamp(input.overdrive)*contact*smoothStep(.09f,.37f,pedal)*
+            (1.f-smoothStep(.15f,.61f,brake));
+        overdrive=approach(overdrive,request,request>overdrive?4.8f:7.5f,dt);
+    } else {
+        overdrive=0.f;
+    }
     const float slide=smoothStep(.054f,.25f,std::abs(slip));
     const float driftSpeed=smoothStep(8.f,13.f,longitudinal)*(1.f-.86f*smoothStep(33.f,57.f,travel));
     const float rotate=std::max(parkingBrake_,std::abs(steerInput)*overdrive*pedal);

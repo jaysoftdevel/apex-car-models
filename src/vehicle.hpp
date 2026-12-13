@@ -9,15 +9,16 @@ namespace relay {
 enum class CarClass { Boss302, GtrR35, ChallengerHellcat, AcuraNsx, Chiron300Plus, AudiTtRs, CorvetteC7, SupraA90, Nissan350z, ClassicHatchback, AudiRs7, HondaPrelude, ToyotaCorolla, HondaCivicFk8, PorscheCarrera2, NissanSkylineR34, TeslaModelSP100d, Nissan300zx, PorscheCaymanGt4, MercedesAmgGtR, SupraA80,
     QuarryRs, Ironwood57, MeridianR6, VeloraGt, CipherGt, ArgentX10, VesperR, EmberlineS, CalderaR, FoundryGt, Count };
 inline constexpr auto productionCar=CarClass::HondaPrelude;
+inline constexpr auto careerStarterCar=CarClass::ClassicHatchback;
 inline constexpr unsigned carCount=unsigned(CarClass::Count);
 inline constexpr unsigned legacyCarCount=unsigned(CarClass::QuarryRs);
 inline constexpr std::array playableCars{productionCar,CarClass::QuarryRs,CarClass::Ironwood57,
     CarClass::MeridianR6,CarClass::VeloraGt,CarClass::CipherGt,CarClass::ArgentX10,
-    CarClass::VesperR,CarClass::EmberlineS,CarClass::CalderaR,CarClass::FoundryGt};
+    CarClass::VesperR,CarClass::EmberlineS,CarClass::CalderaR,CarClass::FoundryGt,careerStarterCar};
 constexpr bool importedCar(CarClass model) {
     return model>=CarClass::QuarryRs && model<CarClass::Count;
 }
-constexpr bool playableCar(CarClass model) { return model==productionCar || importedCar(model); }
+constexpr bool playableCar(CarClass model) { return model==productionCar || model==careerStarterCar || importedCar(model); }
 unsigned importedCarPrice(CarClass);
 std::string_view vehicleAssetStem(CarClass);
 
@@ -236,6 +237,7 @@ public:
         return damage.missing(static_cast<CrashPart>(unsigned(CrashPart::LeftFrontWheel)+i));
     }
     bool disabled() const { return fuel<=.001f || damage.engine>=.98f || damage.body>=.995f; }
+    bool hasNitrous() const { return setup.nitrousCapacity>0.f; }
     float driveRatio() const;
     const CarSpec& spec() const { return carSpec(model); }
     V3 localWheel(unsigned wheel) const;

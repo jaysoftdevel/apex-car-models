@@ -33,3 +33,7 @@ blender -b --python-exit-code 1 --python tools/refine_fleet_surfaces.py -- /path
 ```
 
 The bake keeps the authored wheel mounts, lamp locators, and three geometry levels. It fairs the body panels, repairs missing tire UVs, and embeds small, tileable material maps. The paint textures control roughness while preserving the original color. Windows and fitted lamp covers retain their optical transmission. Solid materials use opaque coverage.
+
+## Career vehicle rating
+
+The `careerCarRating` function derives the displayed score and class from the vehicle model, fitted performance kits and installed finishes. Factory power-to-weight, grip and braking establish the stock score. Each 100 performance points advances the class until the vehicle reaches three classes above stock or Class 20. Fitted kits keep increasing the score at the class cap. Paint and body finishes add score points and leave class eligibility unchanged. The rating is recalculated from existing save data.

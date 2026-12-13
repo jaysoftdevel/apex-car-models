@@ -14,6 +14,7 @@ struct SeatProfile { float station,recline; };
 // H-point stations measured on the production GLBs' front seat cushions.
 constexpr std::array seats{
     std::pair{productionCar,SeatProfile{-.204f,.102f}},
+    std::pair{careerStarterCar,SeatProfile{-.105f,.205f}},
     std::pair{CarClass::QuarryRs,SeatProfile{-.189f,.085f}},
     std::pair{CarClass::Ironwood57,SeatProfile{-.234f,.361f}},
     std::pair{CarClass::MeridianR6,SeatProfile{.047f,.343f}},

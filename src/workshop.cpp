@@ -1,4 +1,5 @@
 #include "workshop.hpp"
+#include <algorithm>
 
 namespace relay {
 namespace {
@@ -17,13 +18,17 @@ unsigned shopDollars(float price) { return unsigned(std::lround(price*.1f))*10u;
 using Kits=std::array<WorkshopKit,3>;
 
 constexpr Kits engine{{
-    {"Revised inlet","Improves charge delivery."},
-    {"Uprated charge cooler","Supports sustained load."},
-    {"Competition engine","Raises peak output."}}};
+    {"Road induction and ECU","Fits a sealed intake and remaps fueling and ignition for a small torque gain."},
+    {"High-flow road package","Pairs intake and exhaust hardware with a full-load calibration."},
+    {"Balanced competition engine","Fits reinforced internals and revised valve gear for sustained race output."}}};
+constexpr Kits turboEngine{{
+    {"Charge-pipe and ECU kit","Seals the charge tract and recalibrates the factory turbo's boost control."},
+    {"Uprated charge cooler","A larger intercooler and revised load map sustain charge density under boost."},
+    {"Competition turbo package","A high-flow turbo and strengthened internals raise sustained engine output."}}};
 constexpr Kits transmission{{
-    {"Track final drive","Improves response at corner exit."},
-    {"Sport gear stack","Shortens shift times."},
-    {"Competition gearbox","Quicker gear changes."}}};
+    {"Short-throw linkage","A refreshed linkage and shorter final drive sharpen road shifts."},
+    {"Sport final-drive package","A shorter final drive, new mounts and upgraded synchros speed up shifts."},
+    {"Competition close ratios","A track final drive and strengthened shift hardware cut time between gears."}}};
 constexpr Kits roadAero{{
     {"Model-fit front lip","Extends the original lower air dam."},
     {"Floor-edge fences","Reduces air leakage under the sills."},
@@ -34,10 +39,32 @@ constexpr Kits trackAero{{
     {"Wing and floor kit","Extends the aero chord and seals the floor."},
     {"High-downforce package","Greater foil incidence and more rear extraction."}
 }};
-constexpr Kits roofAero{{
-    {"Front lip and roof flap","Adds a front lip and a trailing flap at the hatch."},
-    {"Hatch floor-edge kit","Extends the splitter and seals the floor edges."},
-    {"Hatch diffuser package","Deepens the extraction strakes under the rear bumper."}
+constexpr std::array<std::array<unsigned,3>,upgradePartCount> performanceLevels{{
+    {3,8,16}, {2,7,15}, {1,6,12}, {1,5,11}, {1,7,14}, {4,10,18}, {6,10,17}, {9,13,20}
+}};
+using BodyKits=std::array<BodyKit,bodyOptionCount>;
+constexpr BodyKit factoryBody{"Factory finish","Restore the original finish for this part.",1,0};
+constexpr std::array<BodyKits,bodyKitParts.size()> bodyKits{{
+    {{factoryBody,
+        {"Graphite powder coat","A durable satin finish for the existing wheel hubs and spokes.",1,240},
+        {"Brushed silver alloy","A brushed face and clear protective coat on the original rims.",6,580},
+        {"Bronze ceramic finish","A heat-resistant bronze coating with a satin sheen.",14,1250}}},
+    {{factoryBody,
+        {"Light smoke film","A light neutral tint for the side and rear glass.",2,220},
+        {"Ceramic side film","A darker, blue-grey finish for the side and rear panes.",8,460},
+        {"Rear privacy package","Keeps a lighter front side pane and adds deeper rear smoke.",16,720}}},
+    {{factoryBody,
+        {"Satin hood wrap","The factory hood inset gains a satin graphite finish.",4,310},
+        {"Contrast hood wrap","A gloss charcoal film accents the original hood contours.",11,670},
+        {"Graphite competition finish","A low-glare textured finish on the factory hood inset.",17,1100}}},
+    {{factoryBody,
+        {"Textured bumper protector","A dark scuff-resistant finish for the original front panel.",5,340},
+        {"Satin front accent","A satin clear finish on the factory front panel contours.",12,680},
+        {"Front show glaze","A deep gloss finish with refined highlights on the front panel.",18,1080}}},
+    {{factoryBody,
+        {"Textured rear protector","A dark scuff-resistant finish for the original rear panel.",5,340},
+        {"Satin rear accent","A satin clear finish on the factory rear panel contours.",13,680},
+        {"Rear show glaze","A deep gloss finish with refined highlights on the rear panel.",19,1080}}}
 }};
 }
 
@@ -50,16 +77,25 @@ std::string dollars(uint64_t amount) {
 unsigned workshopPrice(CarClass model,UpgradePart part,UpgradeTier tier) {
     if (tier==UpgradeTier::Factory || workshopKit(model,part,tier).name.empty()) return 0;
     constexpr std::array<std::array<unsigned,3>,upgradePartCount> prices{{
-        {520,1580,6100}, {380,2450,5680}, {690,2190,6180}, {520,890,1480},
-        {410,1520,3740}, {410,1390,3650}, {0,990,0}, {0,4850,0}
+        {520,1580,6100}, {380,2450,5680}, {390,2190,6180}, {420,890,1480},
+        {410,1520,3740}, {410,1390,3650}, {540,990,1790}, {3180,4850,8180}
     }};
     const bool consumable=part==UpgradePart::Tires || part==UpgradePart::Nitrous;
-    const float factor=1.f+(fitCost(importedCar(model)?importedCarPrice(model):carPrices[unsigned(model)])-1.f)*(consumable?.62f:1.f);
+    const unsigned carValue=model==CarClass::ClassicHatchback?3900u:
+        importedCar(model)?importedCarPrice(model):carPrices[unsigned(model)];
+    const float factor=1.f+(fitCost(carValue)-1.f)*(consumable?.62f:1.f);
     return shopDollars(float(prices[unsigned(part)][unsigned(tier)-1])*factor);
 }
 
+unsigned workshopUnlockLevel(UpgradePart part,UpgradeTier tier) {
+    if (unsigned(part)>=upgradePartCount || unsigned(tier)>=upgradeTiers.size()) return 21;
+    return tier==UpgradeTier::Factory?1u:performanceLevels[unsigned(part)][unsigned(tier)-1u];
+}
+
 WorkshopKit workshopKit(CarClass model,UpgradePart part,UpgradeTier tier) {
-    if (carSpec(model).electric) {
+    if (unsigned(part)>=upgradePartCount || unsigned(tier)>=upgradeTiers.size()) return {};
+    const auto& spec=carSpec(model);
+    if (spec.electric) {
         if (part==UpgradePart::Nitrous || part==UpgradePart::Supercharger) return {};
         if (tier!=UpgradeTier::Factory) {
             const auto stage=unsigned(tier)-1u;
@@ -74,30 +110,38 @@ WorkshopKit workshopKit(CarClass model,UpgradePart part,UpgradeTier tier) {
         }
     }
     if (part==UpgradePart::Nitrous) {
-        if (tier==UpgradeTier::Factory) return {"Original equipment","Drive with the standard engine."};
-        if (tier==UpgradeTier::Performance) return {"Wet nitrous kit","2.30 kg bottle with an on-demand boost."};
-        return {};
+        constexpr std::array<WorkshopKit,4> bottles{{
+            {"Original equipment","Drive with the original intake and fuel system."},
+            {"Compact wet nitrous kit","A 0.90 kg bottle with a compact road kit and separate fuel feed."},
+            {"Wet nitrous kit","A 2.30 kg bottle provides a longer on-demand boost."},
+            {"Endurance wet nitrous kit","A 3.80 kg bottle extends full-boost time without changing jet output."}
+        }};
+        return bottles[unsigned(tier)];
     }
     if (part==UpgradePart::Supercharger) {
-        if (carSpec(model).upgrades.superchargerBoostBar>0.f)
+        if (spec.upgrades.superchargerBoostBar>0.f)
             return tier==UpgradeTier::Factory?WorkshopKit{"Factory twin-screw","Belt-driven and charge-cooled from the factory."}:WorkshopKit{};
-        if (tier==UpgradeTier::Factory) return {"Factory induction","Restore the original intake and boost hardware."};
-        if (tier==UpgradeTier::Performance) return {"Belt-driven supercharger","Intercooled compressor with a bypass valve and revised fueling."};
-        return {};
+        constexpr std::array<WorkshopKit,4> chargers{{
+            {"Factory induction","Restore the original intake and boost hardware."},
+            {"Low-boost centrifugal kit","A conservative pulley and bypass valve add modest charge pressure."},
+            {"Belt-driven supercharger","An intercooled compressor, bypass valve and revised fueling raise torque."},
+            {"Competition charge package","A high-flow compressor, improved cooling and larger injectors support more boost."}
+        }};
+        return chargers[unsigned(tier)];
     }
     if (tier==UpgradeTier::Factory) return {"Original equipment","Restore the original hardware for this car."};
     const auto stage=unsigned(tier)-1;
-    constexpr Kits brakes{{{"Vented steel discs","Vented iron rings and revised pads."},
-        {"Floating disc kit","Two-piece rotors and fixed calipers."},
-        {"Endurance iron rotors","Raised thermal capacity."}}};
+    constexpr Kits brakes{{{"Road pads and fresh fluid","A cold-capable pad compound and fresh fluid improve initial braking."},
+        {"Two-piece rotor kit","Vented floating rotors and fixed calipers give higher torque and heat capacity."},
+        {"Endurance brakes","Larger iron rotors and endurance pads sustain repeated braking."}}};
     constexpr Kits tires{{{"Wet sport compound","Wet-road compound."},
         {"Track-day semi-slicks","Dry-grip compound."},
         {"Competition slicks","Maximum dry grip."}}};
-    constexpr Kits dampers{{{"Sport spring set","Shorter springs."},
-        {"Adjustable coilovers","Adjustable damping."},
-        {"Competition dampers","Track spring rates."}}};
+    constexpr Kits dampers{{{"Matched road springs","A moderate drop and firmer rates keep some compliance on rough roads."},
+        {"Sport coilovers","A lower ride height and firmer rates reduce body movement."},
+        {"Competition spring package","Shorter track springs offer the firmest rates and smallest floor clearance."}}};
     switch (part) {
-    case UpgradePart::Engine: return engine[stage];
+    case UpgradePart::Engine: return (spec.turbo?turboEngine:engine)[stage];
     case UpgradePart::Transmission: return transmission[stage];
     case UpgradePart::Brakes: return brakes[stage];
     case UpgradePart::Tires: return tires[stage];
@@ -108,27 +152,33 @@ WorkshopKit workshopKit(CarClass model,UpgradePart part,UpgradeTier tier) {
 }
 
 bool WorkshopProgress::has(UpgradePart part,UpgradeTier tier) const {
-    return (owned[unsigned(part)]&(1u<<unsigned(tier)))!=0;
+    return unsigned(part)<upgradePartCount && unsigned(tier)<upgradeTiers.size() &&
+        (owned[unsigned(part)]&(1u<<unsigned(tier)))!=0;
 }
 bool WorkshopProgress::shows(CarClass model,UpgradePart part,UpgradeTier tier) const {
     return has(part,tier) || !workshopKit(model,part,tier).name.empty();
 }
 UpgradeTier WorkshopProgress::prerequisite(CarClass model,UpgradePart part,UpgradeTier tier) const {
+    // The small and medium boost kits are standalone fitments. Racing kits build on the medium hardware.
+    if ((part==UpgradePart::Nitrous || part==UpgradePart::Supercharger) && tier!=UpgradeTier::Racing)
+        return UpgradeTier::Factory;
     for (unsigned i=unsigned(tier);i>1;--i) {
         const auto candidate=static_cast<UpgradeTier>(i-1);
         if (!workshopKit(model,part,candidate).name.empty()) return candidate;
     }
     return UpgradeTier::Factory;
 }
-bool WorkshopProgress::canApply(CarClass model,UpgradePart part,UpgradeTier tier) const {
+bool WorkshopProgress::canApply(CarClass model,UpgradePart part,UpgradeTier tier,unsigned level) const {
+    if (unsigned(part)>=upgradePartCount || unsigned(tier)>=upgradeTiers.size()) return false;
     const auto& spec=carSpec(model);
     if ((part==UpgradePart::Nitrous && spec.electric) ||
         (part==UpgradePart::Supercharger && (spec.electric || spec.upgrades.superchargerBoostBar>0.f)))
         return tier==UpgradeTier::Factory;
-    return has(part,tier) || (shows(model,part,tier) && has(part,prerequisite(model,part,tier)));
+    return has(part,tier) || (level>=workshopUnlockLevel(part,tier) && shows(model,part,tier) &&
+        has(part,prerequisite(model,part,tier)));
 }
-bool WorkshopProgress::apply(CarClass model,Tune& tune,UpgradePart part,UpgradeTier tier) {
-    if (!canApply(model,part,tier)) return false;
+bool WorkshopProgress::apply(CarClass model,Tune& tune,UpgradePart part,UpgradeTier tier,unsigned level) {
+    if (!canApply(model,part,tier,level)) return false;
     tune.parts[unsigned(part)]=tier;
     owned[unsigned(part)]|=1u<<unsigned(tier);
     return true;
@@ -143,5 +193,42 @@ void WorkshopProgress::includeInstalled(CarClass model,const Tune& tune) {
             owned[i]|=1u<<unsigned(installed);
         }
     }
+}
+
+std::string_view bodyPartName(BodyPart part) {
+    switch (part) {
+    case BodyPart::Rims: return "Wheel finish";
+    case BodyPart::Tint: return "Window film";
+    case BodyPart::Hood: return "Hood inset";
+    case BodyPart::FrontBumper: return "Front bumper";
+    case BodyPart::RearBumper: return "Rear bumper";
+    default: return {};
+    }
+}
+
+BodyKit bodyKit(BodyPart part,unsigned option) {
+    const auto category=std::ranges::find(bodyKitParts,part);
+    return category!=bodyKitParts.end() && option<bodyOptionCount?
+        bodyKits[category-bodyKitParts.begin()][option]:BodyKit{};
+}
+
+unsigned bodyUpgradeUnlockLevel(BodyPart part,unsigned option) {
+    const auto kit=bodyKit(part,option);
+    return kit.name.empty()?21u:kit.level;
+}
+
+bool BodyProgress::has(BodyPart part,unsigned option) const {
+    return unsigned(part)<bodyPartCount && option<bodyOptionCount && (owned[unsigned(part)]&(1u<<option))!=0;
+}
+
+bool BodyProgress::canApply(BodyPart part,unsigned option,unsigned level) const {
+    return !bodyKit(part,option).name.empty() && (has(part,option) || level>=bodyUpgradeUnlockLevel(part,option));
+}
+
+bool BodyProgress::apply(BodyPart part,unsigned option,unsigned level) {
+    if (!canApply(part,option,level)) return false;
+    installed.options[unsigned(part)]=static_cast<unsigned char>(option);
+    owned[unsigned(part)]|=static_cast<unsigned char>(1u<<option);
+    return true;
 }
 }

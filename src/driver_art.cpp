@@ -28,6 +28,12 @@ Color blend(Color a,Color b,float t) {
     return {rf::mix(a.r,b.r,t),rf::mix(a.g,b.g,t),rf::mix(a.b,b.b,t),1.f};
 }
 
+Color complexion(Color color,const DriverAppearance* appearance) {
+    if (!appearance) return color;
+    const auto skin=appearance->skin;
+    return {color.r*skin.r,color.g*skin.g,color.b*skin.b,color.a};
+}
+
 float headWidth(float y) {
     return .083f*rf::mix(.71f,1.03f,smooth((y+.093f)/.077f));
 }
@@ -62,7 +68,7 @@ V3 headNormal(V3 n) {
     return rf::normalized(rf::cross(du*1000.f,dv*1000.f));
 }
 
-void eyes(MeshBuilder& mesh) {
+void eyes(MeshBuilder& mesh,const DriverAppearance* appearance) {
     for (const float side:{-1.f,1.f}) {
         const auto vertex=[&](unsigned column,unsigned row) {
             constexpr float segments=12.f,rows=8.f;
@@ -75,7 +81,9 @@ void eyes(MeshBuilder& mesh) {
             Color color=blend({.59f,.61f,.60f,1},{.20f,.22f,.17f,1},1.f-smooth((iris-.0042f)/.0011f));
             color=blend(color,{.055f,.055f,.044f,1},1.f-smooth((iris-.0019f)/.0007f));
             const float lid=smooth((std::abs(height)-.75f)/.25f);
-            color=blend(color,height>0.f?Color{.34f,.23f,.18f,1}:Color{.76f,.58f,.52f,1},lid);
+            const auto eyelid=appearance?complexion(height>0.f?Color{.52f,.39f,.32f,1}:Color{.85f,.74f,.66f,1},
+                appearance):height>0.f?Color{.34f,.23f,.18f,1}:Color{.76f,.58f,.52f,1};
+            color=blend(color,eyelid,lid);
             return gfx::Vertex{facePoint(x,y,.0027f+.0017f*arc*(1.f-height*height)),{0,0,1},color};
         };
         for (unsigned row=0;row<8;++row) for (unsigned column=0;column<12;++column)
@@ -83,25 +91,37 @@ void eyes(MeshBuilder& mesh) {
     }
 }
 
-void hair(MeshBuilder& mesh) {
+float hairlineAt(float angle,const DriverAppearance* appearance) {
+    const float front=std::cos(angle);
+    if (!appearance)
+        return rf::mix(-.36f,.59f,smooth((front+.73f)/1.59f))+.032f*std::sin(3.f*angle);
+    constexpr std::array rear{-.76f,-.21f,-.86f,-.17f,-.62f,-.37f};
+    constexpr std::array fringe{.52f,.62f,.34f,.69f,.59f,.45f};
+    const auto style=appearance->style%rear.size();
+    const float sweep=.045f*std::sin(appearance->style==5u?angle:3.f*angle);
+    return rf::mix(rear[style],fringe[style],smooth((front+.58f)/1.53f))+sweep;
+}
+
+void hair(MeshBuilder& mesh,const DriverAppearance* appearance) {
     constexpr unsigned around=32,rows=10;
     const auto vertex=[&](unsigned column,unsigned row) {
         const float angle=2.f*rf::pi*float(column%around)/float(around);
         const float side=std::sin(angle), front=std::cos(angle);
-        const float hairline=rf::mix(-.36f,.59f,smooth((front+.73f)/1.59f))+.032f*std::sin(3.f*angle);
+        const float hairline=hairlineAt(angle,appearance);
         const float polar=std::acos(hairline)*float(row)/float(rows);
         const V3 normal{side*std::sin(polar),std::cos(polar),front*std::sin(polar)};
-        const float wave=std::sin(13.f*angle+5.f*polar);
-        const float lift=rf::mix(.0008f,.010f,smooth((normal.y-hairline)/.65f))*(.91f+.08f*wave);
+        const float wave=std::sin((appearance && appearance->style==0u?21.f:13.f)*angle+5.f*polar);
+        const float crown=appearance && appearance->style==3u?.0046f:.010f;
+        const float lift=rf::mix(.0008f,crown,smooth((normal.y-hairline)/.65f))*(.91f+.08f*wave);
         const auto p=headPoint(normal)+normal*lift+V3{lift*.25f,0,0};
         const float tint=.94f+.13f*std::max(0.f,normal.y)+.07f*wave;
-        return gfx::Vertex{p,headNormal(normal),colored({.119f,.088f,.063f,1},tint)};
+        return gfx::Vertex{p,headNormal(normal),colored(appearance?appearance->hair:Color{.119f,.088f,.063f,1},tint)};
     };
     for (unsigned row=0;row<rows;++row) for (unsigned column=0;column<around;++column)
         mesh.smoothQuad(vertex(column,row),vertex(column+1u,row),vertex(column+1u,row+1u),vertex(column,row+1u));
 }
 
-Mesh headMesh(bool helmet,bool detailed) {
+Mesh headMesh(bool helmet,bool detailed,const DriverAppearance* appearance=nullptr) {
     MeshBuilder mesh;
     if (helmet) {
         auto shell=gfx::makeSphere(detailed?20u:12u,detailed?12u:8u);
@@ -135,20 +155,26 @@ Mesh headMesh(bool helmet,bool detailed) {
         vertex.c=blend({1.f,.96f,.92f,1},{.92f,.71f,.64f,1},.48f*front*bump(x-.043f,y+.018f,.033f,.034f));
         vertex.c=blend(vertex.c,{.66f,.50f,.46f,1},front*std::max(.39f*underEye,.72f*eyebrow));
         vertex.c=blend(vertex.c,{.47f,.29f,.24f,1},front*std::max(.59f*lips,.63f*nostrils));
+        vertex.c=complexion(vertex.c,appearance);
         if (!detailed) {
-            const float edge=rf::mix(-.36f,.59f,smooth((unit.z+.73f)/1.59f));
-            vertex.c=blend(vertex.c,{.119f,.088f,.063f,1},smooth((unit.y-edge)/.12f));
+            const float edge=appearance?hairlineAt(std::atan2(unit.x,unit.z),appearance):
+                rf::mix(-.36f,.59f,smooth((unit.z+.73f)/1.59f));
+            vertex.c=blend(vertex.c,appearance?appearance->hair:Color{.119f,.088f,.063f,1},smooth((unit.y-edge)/.12f));
         }
     }
     mesh.vertices=std::move(shell);
     if (detailed) {
-        eyes(mesh);
+        eyes(mesh,appearance);
         const auto features=gfx::makeSphere(12,7);
         for (float side:{-1.f,1.f}) {
-            ellipsoid(mesh,features,{side*.081f,-.013f,-.014f},{.024f,.053f,.031f},{1,.82f,.75f,1});
-            ellipsoid(mesh,features,{side*.091f,-.010f,-.008f},{.009f,.028f,.019f},{.86f,.59f,.51f,1});
+            ellipsoid(mesh,features,{side*.081f,-.013f,-.014f},{.024f,.053f,.031f},complexion({1,.82f,.75f,1},appearance));
+            ellipsoid(mesh,features,{side*.091f,-.010f,-.008f},{.009f,.028f,.019f},complexion({.86f,.59f,.51f,1},appearance));
         }
-        hair(mesh);
+        hair(mesh,appearance);
+        if (appearance && appearance->style==4u) {
+            ellipsoid(mesh,features,{-.035f,-.023f,-.077f},{.064f,.063f,.051f},appearance->hair);
+            ellipsoid(mesh,features,{-.048f,-.061f,-.073f},{.047f,.090f,.041f},colored(appearance->hair,.85f));
+        }
     }
     return std::move(mesh.vertices);
 }
@@ -222,6 +248,12 @@ V3 seatedElbow(V3 shoulder,V3 wrist,float side,float stature) {
 }
 }
 
+bool DriverAppearance::operator==(const DriverAppearance& other) const {
+    const auto same=[](Color a,Color b) { return a.r==b.r && a.g==b.g && a.b==b.b && a.a==b.a; };
+    return style==other.style && woman==other.woman && same(skin,other.skin) && same(hair,other.hair) &&
+        same(jacket,other.jacket) && same(helmet,other.helmet);
+}
+
 DriverArt::DriverArt(gfx::Renderer& renderer) : renderer_(renderer) {
     limb_=renderer_.createMesh(gfx::makeSphere(8,5));
     neck_=renderer_.createMesh(gfx::makeSphere(12,8));
@@ -239,12 +271,12 @@ DriverArt::~DriverArt() {
     renderer_.destroyMesh(limb_);
     renderer_.destroyMesh(neck_);
     renderer_.destroyMesh(torsoFar_);
-    for (const auto& pair:{torso_,hand_,civilian_,helmet_})
-        for (const auto mesh:pair) renderer_.destroyMesh(mesh);
+    for (const auto& pair:{torso_,hand_,civilian_,helmet_,careerHeads_})
+        for (const auto mesh:pair) if (mesh.value) renderer_.destroyMesh(mesh);
 }
 
 void DriverArt::draw(const VehicleArt& car,const Mat4& pose,const VehicleLook& look,float distance,uint64_t carId,
-                     float time,unsigned detail,bool raceDriver,DriverView view) {
+                     float time,unsigned detail,bool raceDriver,DriverView view,const DriverAppearance* appearance) {
     constexpr std::array range{26.f,39.f,55.f,70.f},nearRange{8.f,14.f,23.f,32.f};
     detail=std::min(detail,3u);
     if (distance>=range[detail] || !look.drawInCamera) return;
@@ -257,7 +289,10 @@ void DriverArt::draw(const VehicleArt& car,const Mat4& pose,const VehicleLook& l
         Color{.99f,.94f,.87f,1},Color{.72f,.80f,.94f,1},Color{.97f,.61f,.41f,1},Color{.88f,.86f,.50f,1}};
     const unsigned style=unsigned(carId>>8u)%unsigned(clothing.size());
     const auto drawId=carId | (1ull<<39);
-    gfx::Material jacket{clothing[style]},face{raceDriver?helmetPaint[style]:complexions[style]};
+    const auto skinColor=appearance?appearance->skin:complexions[style];
+    const auto helmetColor=appearance?appearance->helmet:helmetPaint[style];
+    gfx::Material jacket{appearance?appearance->jacket:clothing[style]};
+    gfx::Material face{raceDriver?helmetColor:appearance?Color{}:skinColor};
     jacket.castShadow=face.castShadow=false;
     jacket.castLocalShadow=face.castLocalShadow=false;
     jacket.surfaceWorld=face.surfaceWorld=false;
@@ -288,12 +323,27 @@ void DriverArt::draw(const VehicleArt& car,const Mat4& pose,const VehicleLook& l
         rf::compose({}, {},{rf::mix(1.f,stature,.38f),stature,rf::mix(1.f,stature,.44f)});
     const unsigned lod=distance<nearRange[detail]?0u:1u;
     if (!cockpit) {
+        if (appearance && !raceDriver && (!careerAppearance_ || *careerAppearance_!=*appearance)) {
+            std::array<gfx::MeshId,2> heads{};
+            try {
+                for (unsigned i=0;i<heads.size();++i)
+                    heads[i]=renderer_.createMesh(headMesh(false,i==0,appearance));
+            } catch (...) {
+                for (const auto headMeshId:heads) if (headMeshId.value) renderer_.destroyMesh(headMeshId);
+                throw;
+            }
+            for (const auto headMeshId:careerHeads_) if (headMeshId.value) renderer_.destroyMesh(headMeshId);
+            careerHeads_=heads;
+            careerAppearance_=*appearance;
+        }
         submit(player && lod==0?torso_[fit.hips.x>0.f?1u:0u]:torsoFar_,jacket,torso,0);
-        submit(raceDriver?helmet_[lod]:civilian_[player?lod:1u],face,
-            objectBasis(head,yaw)*aroundX(.018f+look.brake*.053f)*rf::compose({}, {},{stature,stature,stature}),1);
+        const auto headShape=raceDriver?helmet_[lod]:appearance?careerHeads_[lod]:civilian_[player?lod:1u];
+        const auto width=appearance && appearance->woman && !raceDriver?.94f*stature:stature;
+        submit(headShape,face,objectBasis(head,yaw)*aroundX(.018f+look.brake*.053f)*
+            rf::compose({}, {},{width,stature,stature}),1);
         if (player && lod==0) {
             gfx::Material skin=face;
-            skin.albedo=complexions[style];
+            skin.albedo=skinColor;
             skin.roughness=.73f;
             submit(neck_,skin,limbBasis(collar,head+V3{0,-.076f,-.028f}*stature,.082f*stature,.081f*stature),8);
         }
@@ -325,7 +375,7 @@ void DriverArt::draw(const VehicleArt& car,const Mat4& pose,const VehicleLook& l
     const auto& wheel=fit.rim;
     if ((!cockpit && lod!=0) || !wheel) return;
     gfx::Material hands=face;
-    if (raceDriver) hands.albedo={.22f,.24f,.27f,1};
+    hands.albedo=raceDriver?Color{.22f,.24f,.27f,1}:skinColor;
     hands.roughness=.76f;
     // At full lock the driver lets the rim slide rather than crossing both arms.
     const float halfTurn=std::clamp(VehicleArt::steeringWheelAngle(look.steering),-1.10f,1.10f)*.5f;

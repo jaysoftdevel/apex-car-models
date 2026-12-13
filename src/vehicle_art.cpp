@@ -210,8 +210,23 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     material.castLocalShadow=false;
     material.surfaceWorld=false;
     if (name.starts_with("Paint")) {
-        vehicle_material::paint(material,look.paint,paintResponse(look.style.paint,
-            vehicle_material::factoryPaint(material)),look.wetness,look.dirt);
+        auto paint=look.paint;
+        auto response=paintResponse(look.style.paint,vehicle_material::factoryPaint(material));
+        const auto panel=part.panel;
+        const auto kit=panel==CrashPart::Hood?look.style[BodyPart::Hood]:
+            panel==CrashPart::FrontBumper?look.style[BodyPart::FrontBumper]:
+            panel==CrashPart::RearBumper?look.style[BodyPart::RearBumper]:0u;
+        if (kit && kit<bodyOptionCount) {
+            constexpr std::array finishes{PaintResponse{.04f,.52f,.40f,.35f},
+                PaintResponse{.12f,.31f,.70f,.20f},PaintResponse{.28f,.22f,.91f,.14f}};
+            constexpr std::array hoodColors{Color{.10f,.12f,.13f,1.f},Color{.075f,.090f,.105f,1.f},
+                Color{.085f,.096f,.104f,1.f}};
+            const float shade=std::array{.54f,.80f,.94f}[kit-1u];
+            paint=panel==CrashPart::Hood?hoodColors[kit-1u]:Color{paint.r*shade,paint.g*shade,paint.b*shade,paint.a};
+            response=finishes[kit-1u];
+            if (panel==CrashPart::Hood && kit==3u) response={.20f,.43f,.57f,.24f};
+        }
+        vehicle_material::paint(material,paint,response,look.wetness,look.dirt);
     } else if (name=="Tire") {
         vehicle_material::rubber(material,look.wetness,look.dirt);
     } else if (name=="Vinyl" || name=="Textured trim") {
@@ -236,6 +251,16 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
             material.albedo.b*=.72f;
             material.albedo.a=roof?.40f:.235f;
             material.roughness=std::max(material.roughness,roof?.135f:.105f);
+        }
+        const unsigned tint=look.style[BodyPart::Tint];
+        if (part.optics==OpticalSurface::SideGlass && tint && tint<bodyOptionCount) {
+            const bool rear=part.panel==CrashPart::RearWindow;
+            const float transmission=std::array{.86f,.69f,rear?.42f:.77f}[tint-1u];
+            const float opacity=std::array{.065f,.13f,rear?.27f:.095f}[tint-1u];
+            material.albedo.r*=transmission*(tint==2u?.91f:1.f);
+            material.albedo.g*=transmission;
+            material.albedo.b*=transmission;
+            material.albedo.a=std::min(.51f,material.albedo.a+opacity);
         }
     } else if (name=="Head projector") {
         material.roughness=.19f;
@@ -282,6 +307,15 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
             gfx::MaterialDetail{260.f,.040f,.009f,.044f};
         material.dust=look.dirt*(rotor?.17f:.24f);
         material.wetness=look.wetness*.16f;
+        const unsigned finish=look.style[BodyPart::Rims];
+        if (!rotor && finish && finish<bodyOptionCount) {
+            constexpr std::array colors{Color{.16f,.18f,.20f,1.f},Color{.62f,.66f,.69f,1.f},
+                Color{.61f,.41f,.225f,1.f}};
+            material.albedo=colors[finish-1u];
+            material.roughness=std::array{.39f,.27f,.32f}[finish-1u];
+            material.metallic=std::array{.38f,.76f,.60f}[finish-1u];
+            material.clearcoat=.32f;
+        }
     }
     if (name=="Tail lens" || name=="Tail cover") {
         material.thinTransmission=.62f*lampOutput;

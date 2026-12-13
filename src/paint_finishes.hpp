@@ -16,7 +16,7 @@ struct PaintFinish {
 };
 inline constexpr std::array paintFinishes{
     PaintFinish{"Factory paint",{},0,{.21f,.31f,.90f,.17f}},
-    PaintFinish{"Graphite metallic",{.09f,.118f,.15f,1.f},680,{.38f,.31f,.92f,.167f}},
+    PaintFinish{"Graphite metallic",{.09f,.118f,.15f,1.f},380,{.38f,.31f,.92f,.167f}},
     PaintFinish{"Pearl white",{.82f,.86f,.91f,1.f},860,{.15f,.34f,.93f,.170f}},
     PaintFinish{"Laguna blue",{.026f,.22f,.49f,1.f},740,{.24f,.30f,.93f,.151f}},
     PaintFinish{"British green",{.033f,.195f,.105f,1.f},740,{.075f,.33f,.92f,.176f}},
@@ -25,6 +25,11 @@ inline constexpr std::array paintFinishes{
     PaintFinish{"Copper sunset",{.68f,.27f,.080f,1.f},980,{.35f,.31f,.94f,.151f}},
     PaintFinish{"Midnight violet",{.18f,.077f,.29f,1.f},890,{.31f,.31f,.93f,.159f}}
 };
+
+inline constexpr unsigned paintUnlockLevel(unsigned finish) {
+    constexpr std::array<unsigned,paintFinishes.size()> levels{1,1,7,3,4,15,12,17,14};
+    return finish<levels.size()?levels[finish]:21u;
+}
 
 inline Color paintColor(unsigned finish,Color factory) {
     return finish>0 && finish<paintFinishes.size()?paintFinishes[finish].color:factory;
