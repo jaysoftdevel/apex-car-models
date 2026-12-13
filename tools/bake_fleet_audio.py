@@ -36,6 +36,8 @@ ENGINES = (
     Engine("vesper-r",6,3.0,"inline",770,2900,7500,.00152,.73,True),
     Engine("emberline-s",6,3.6,"boxer",760,4800,7600,.0031,.76),
     Engine("caldera-r",4,2.0,"inline",820,3300,7200,.0025,.52,True),
+    # The mixer adds the belt-driven charger from live pressure and RPM.
+    Engine("foundry-gt",8,6.2,"cross",900,4750,8250,.00228,.48),
 )
 
 BANKS = {"inline":(0,)*10,"cross":(0,1,1,0,1,0,0,1),"flat8":(0,1)*4,
@@ -164,9 +166,12 @@ def bake(engine,folder,index):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out",type=Path)
+    parser.add_argument("--model",choices=[engine.model for engine in ENGINES],
+                        help="Bake a single car using its stable fleet seed.")
     args=parser.parse_args()
     for i,engine in enumerate(ENGINES):
-        bake(engine,args.out,i)
+        if args.model is None or engine.model==args.model:
+            bake(engine,args.out,i)
 
 
 if __name__=="__main__":

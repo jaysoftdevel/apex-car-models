@@ -219,7 +219,10 @@ void Vehicle::drivetrain(const Control& input,float dt) {
     rpm+= (requested-rpm)*(1.f-std::exp(-dt*(shiftTimer>0?14.f:21.f)));
     const float r=rf::clamp(rpm/s.redline);
     const float peakPowerTorque=s.powerKw*1000.f*radToRpm/(s.powerRpm*s.torque);
-    const float flatTorque=s.turbo?std::min(2150.f,s.torqueRpm*.65f):s.torqueRpm;
+    const float factoryBoost=s.upgrades.superchargerBoostBar;
+    float flatTorque=s.torqueRpm;
+    if (s.turbo) flatTorque=std::min(2150.f,s.torqueRpm*.65f);
+    if (factoryBoost>0.f) flatTorque=std::min(2700.f,s.torqueRpm);
     const float buildup=rf::clamp((rpm-s.idle)/std::max(100.f,flatTorque-s.idle));
     float curve=rf::mix(s.turbo?.56f:.60f,1.f,buildup*(2.f-buildup));
     if (rpm>s.torqueRpm)
@@ -239,14 +242,16 @@ void Vehicle::drivetrain(const Control& input,float dt) {
         nitrousKg-=used;
     }
     if (setup.superchargerBoostBar>0.f) {
-        const float compressorSpeed=rf::mix(.54f,1.f,smoothStep(s.idle,s.powerRpm,rpm));
+        const float boostRpm=factoryBoost>0.f?flatTorque:s.powerRpm;
+        const float compressorSpeed=rf::mix(.54f,1.f,smoothStep(s.idle,boostRpm,rpm));
         const float target=shiftTimer>0.f || disabled()?0.f:
             setup.superchargerBoostBar*compressorSpeed*smoothStep(.10f,.88f,throttle)*limiter;
         superchargerPressureBar=rf::mix(superchargerPressureBar,target,
             rf::dampingWeight(target<superchargerPressureBar?30.f:13.f,dt));
     }
-    const float response=1.f+overdrive*(s.turbo?.10f:.075f)+nitrousFlow*nitrousTorqueBonus+
-        superchargerPressureBar*superchargerTorquePerBar;
+    const float ratedBoostGain=1.f+factoryBoost*superchargerTorquePerBar;
+    const float chargeGain=(1.f+superchargerPressureBar*superchargerTorquePerBar)/ratedBoostGain;
+    const float response=chargeGain+overdrive*(s.turbo?.10f:.075f)+nitrousFlow*nitrousTorqueBonus;
     const float delivered=disabled()?0.f:setup.torque*curve*throttle*healthPower()*limiter*response;
     const float shiftCut=shiftTimer>0?.12f:1.f;
     motorTorque_=(delivered*shiftCut*ratio-std::copysign(engineBrake*std::abs(ratio),longSpeed))*.88f;

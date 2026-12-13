@@ -7,13 +7,13 @@
 
 namespace relay {
 enum class CarClass { Boss302, GtrR35, ChallengerHellcat, AcuraNsx, Chiron300Plus, AudiTtRs, CorvetteC7, SupraA90, Nissan350z, ClassicHatchback, AudiRs7, HondaPrelude, ToyotaCorolla, HondaCivicFk8, PorscheCarrera2, NissanSkylineR34, TeslaModelSP100d, Nissan300zx, PorscheCaymanGt4, MercedesAmgGtR, SupraA80,
-    QuarryRs, Ironwood57, MeridianR6, VeloraGt, CipherGt, ArgentX10, VesperR, EmberlineS, CalderaR, Count };
+    QuarryRs, Ironwood57, MeridianR6, VeloraGt, CipherGt, ArgentX10, VesperR, EmberlineS, CalderaR, FoundryGt, Count };
 inline constexpr auto productionCar=CarClass::HondaPrelude;
 inline constexpr unsigned carCount=unsigned(CarClass::Count);
 inline constexpr unsigned legacyCarCount=unsigned(CarClass::QuarryRs);
 inline constexpr std::array playableCars{productionCar,CarClass::QuarryRs,CarClass::Ironwood57,
     CarClass::MeridianR6,CarClass::VeloraGt,CarClass::CipherGt,CarClass::ArgentX10,
-    CarClass::VesperR,CarClass::EmberlineS,CarClass::CalderaR};
+    CarClass::VesperR,CarClass::EmberlineS,CarClass::CalderaR,CarClass::FoundryGt};
 constexpr bool importedCar(CarClass model) {
     return model>=CarClass::QuarryRs && model<CarClass::Count;
 }
@@ -38,6 +38,7 @@ struct FactoryHardware {
     float factoryWetGrip=1.f;
     std::array<float,2> rimDiameter{}, brakeDiameter{};
     float speedLimit{}; // Metres per second, zero where the stock limit is not modeled.
+    float superchargerBoostBar{}; // Rated stock torque and power already include this boost.
 };
 struct CarSpec {
     std::string_view name, category, drivetrain, description, reference;

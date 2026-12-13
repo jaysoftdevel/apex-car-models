@@ -94,6 +94,19 @@ inline constexpr std::array importedCatalog{
          {3.35000f,2.10000f,1.53000f,1.18000f,0.96000f,0.78000f},6,4,.168f,true,35.f,
          {{{{1.84252f,-.024f,.012f,.51f},{.43f,.15f,.416f,.135f},{1.74840f,.068f,-.044f,.122f},{.33f,.21f,-.426f,.142f},{}}},0.12600f,false},
          {{1.f,1.055f,1.137f,1.22f},.93f,{0.50100f,0.51000f},{0.36600f,0.37200f}},"caldera-r","CALDERA R"}, 41800u},
+    ImportedCatalogEntry{
+        {"Foundry GT Endurance","ENDURANCE GT","RWD / 6.2L SUPERCHARGED V8 / 7DCT",
+         "A 6.2-litre twin-screw V8, low carbon floor, and fixed endurance wing.","Foundry GT Endurance concept",
+         {.322f,.080f,.016f,1.f},1380.f,1140.f,4750.f,820.f,7600.f,900.f,8250.f,
+         3.40f,3.15f,0.f,.405f,
+         4.49338f,2.08290f,1.11426f,2.670f,.938705f,.254f,.474f,
+         {1.730f,1.746f},{.347f,.355f},{.251f,.292f},
+         53500.f,1.24f,3970.f,.92f,78.f,
+         {3.10f,2.18f,1.66f,1.29f,1.04f,.87f,.74f},7,8,.059f,false,25.f,
+         {{{{1.90f,-.024f,.012f,.52f},{.46f,.80f,.416f,.105f},{2.86f,.23f,.033f,.108f},
+            {.52f,.31f,-.414f,.144f},{.532f,.91f,-.445f,1.008f}}},.108f,false},
+         {{1.f,1.045f,1.091f,1.147f},.91f,{.492f,.492f},{.418f,.418f},100.f,.62f},
+         "foundry-gt","FOUNDRY GT ENDURANCE"}, 468000u},
 };
 static_assert(importedCatalog.size()+legacyCarCount==carCount);
 } // namespace relay::vehicle_detail

@@ -23,6 +23,7 @@ constexpr std::array seats{
     std::pair{CarClass::VesperR,SeatProfile{.054f,.098f}},
     std::pair{CarClass::EmberlineS,SeatProfile{-.156f,.094f}},
     std::pair{CarClass::CalderaR,SeatProfile{-.279f,.093f}},
+    std::pair{CarClass::FoundryGt,SeatProfile{-.326f,.24f}},
 };
 
 struct HeightSample {

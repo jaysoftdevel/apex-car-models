@@ -79,13 +79,14 @@ WorkshopKit workshopKit(CarClass model,UpgradePart part,UpgradeTier tier) {
         return {};
     }
     if (part==UpgradePart::Supercharger) {
+        if (carSpec(model).upgrades.superchargerBoostBar>0.f)
+            return tier==UpgradeTier::Factory?WorkshopKit{"Factory twin-screw","Belt-driven and charge-cooled from the factory."}:WorkshopKit{};
         if (tier==UpgradeTier::Factory) return {"Factory induction","Restore the original intake and boost hardware."};
         if (tier==UpgradeTier::Performance) return {"Belt-driven supercharger","Intercooled compressor with a bypass valve and revised fueling."};
         return {};
     }
     if (tier==UpgradeTier::Factory) return {"Original equipment","Restore the original hardware for this car."};
     const auto stage=unsigned(tier)-1;
-    (void)model;
     constexpr Kits brakes{{{"Vented steel discs","Vented iron rings and revised pads."},
         {"Floating disc kit","Two-piece rotors and fixed calipers."},
         {"Endurance iron rotors","Raised thermal capacity."}}};
@@ -101,7 +102,7 @@ WorkshopKit workshopKit(CarClass model,UpgradePart part,UpgradeTier tier) {
     case UpgradePart::Brakes: return brakes[stage];
     case UpgradePart::Tires: return tires[stage];
     case UpgradePart::Suspension: return dampers[stage];
-    case UpgradePart::Aero: return roadAero[stage];
+    case UpgradePart::Aero: return model==CarClass::FoundryGt?trackAero[stage]:roadAero[stage];
     default: return {};
     }
 }
@@ -120,7 +121,9 @@ UpgradeTier WorkshopProgress::prerequisite(CarClass model,UpgradePart part,Upgra
     return UpgradeTier::Factory;
 }
 bool WorkshopProgress::canApply(CarClass model,UpgradePart part,UpgradeTier tier) const {
-    if (carSpec(model).electric && (part==UpgradePart::Nitrous || part==UpgradePart::Supercharger))
+    const auto& spec=carSpec(model);
+    if ((part==UpgradePart::Nitrous && spec.electric) ||
+        (part==UpgradePart::Supercharger && (spec.electric || spec.upgrades.superchargerBoostBar>0.f)))
         return tier==UpgradeTier::Factory;
     return has(part,tier) || (shows(model,part,tier) && has(part,prerequisite(model,part,tier)));
 }

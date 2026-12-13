@@ -256,9 +256,14 @@ bool VehicleStructureView::sees(const Mat4& basis,const rf::VisibilityBounds& bo
 VehicleInternals::VehicleInternals(gfx::Renderer& renderer,const CarSpec& car,const jsd::SceneAsset& asset)
     : renderer_(renderer) {
     const auto transforms=jsd::sampleAnimation(asset,-1,0.f);
+    const bool authoredRearBay=std::ranges::any_of(asset.nodes,[](const auto& node) {
+        return node.name=="LOD1/engine_bay" && !node.meshes.empty();
+    });
     try {
-        for (const auto& panel:panels)
+        for (const auto& panel:panels) {
+            if (panel.detached==CrashPart::RearDeck && authoredRearBay) continue;
             add(panel.detached,panel.out,fittedStructure(asset,car,panel,transforms));
+        }
         for (unsigned i=0;i<4u;++i)
             add(static_cast<CrashPart>(unsigned(CrashPart::LeftFrontWheel)+i),{i%2?1.f:-1.f,0,0},wheelWell(car,i));
     } catch (...) {

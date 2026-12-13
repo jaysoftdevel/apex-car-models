@@ -355,6 +355,9 @@ Setup setupFor(const CarSpec& spec,Tune tune) {
     const auto tier=[&](UpgradePart part) { return std::min(unsigned(tune.parts[unsigned(part)]),3u); };
     const auto engine=tier(UpgradePart::Engine),gearbox=tier(UpgradePart::Transmission),brakes=tier(UpgradePart::Brakes);
     const auto tires=tier(UpgradePart::Tires),suspension=tier(UpgradePart::Suspension),body=tier(UpgradePart::Aero);
+    const auto factoryBoost=spec.upgrades.superchargerBoostBar;
+    const float chargerBoost=!spec.electric && tier(UpgradePart::Supercharger)==unsigned(UpgradeTier::Performance)
+        ? (spec.turbo?.26f:.42f) : 0.f;
     return {
         spec.torque*outputs[p]*mapping[e]*spec.upgrades.engineOutput[engine],
         spec.finalDrive*ratios[p]*(e==2?.965f:1)*std::array{1.f,1.027f,1.059f,1.087f}[gearbox],
@@ -373,11 +376,12 @@ Setup setupFor(const CarSpec& spec,Tune tune) {
         -std::array{0.f,.011f,.022f,.033f}[suspension]*rf::clamp(spec.aero.floorClearance/.13f,.38f,1.f),
         std::array{1.f,1.14f,1.28f,1.55f}[brakes],
         !spec.electric && tier(UpgradePart::Nitrous)==unsigned(UpgradeTier::Performance)?2.30f:0.f,
-        !spec.electric && tier(UpgradePart::Supercharger)==unsigned(UpgradeTier::Performance)?(spec.turbo?.26f:.42f):0.f
+        factoryBoost>0.f?factoryBoost:chargerBoost
     };
 }
 float tunedPowerKw(const CarSpec& spec,const Setup& setup) {
-    return spec.powerKw*(setup.torque/spec.torque)*(1.f+setup.superchargerBoostBar*superchargerTorquePerBar);
+    const float ratedBoostGain=1.f+spec.upgrades.superchargerBoostBar*superchargerTorquePerBar;
+    return spec.powerKw*(setup.torque/spec.torque)*(1.f+setup.superchargerBoostBar*superchargerTorquePerBar)/ratedBoostGain;
 }
 
 } // namespace relay

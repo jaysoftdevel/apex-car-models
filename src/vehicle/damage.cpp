@@ -107,7 +107,8 @@ constexpr std::array integratedPanels{
     uint32_t{0},           // Argent X10
     skirts,               // Vesper R
     skirts,               // Emberline S
-    uint32_t{0}            // Caldera R
+    uint32_t{0},           // Caldera R
+    uint32_t{0}            // Foundry GT Endurance
 };
 static_assert(integratedPanels.size()==carCount);
 
@@ -162,7 +163,9 @@ Impact Vehicle::collide(const jsd::BodyState& before,V3 point,V3 inwardNormal,fl
     const float failure=severity+std::min(.34f,fatigue*2.7f)*rf::clamp(severity*4.f);
     damage.body=rf::clamp(damage.body+loss*.87f);
     damage.aero=rf::clamp(damage.aero+loss*(front||rear?1.36f:.55f));
-    damage.engine=rf::clamp(damage.engine+loss*(vertical?.14f:front?rf::mix(.55f,1.42f,axial):rear?.44f:.32f));
+    const bool engineEnd=model==CarClass::FoundryGt?rear:front;
+    const float engineExposure=vertical?.14f:engineEnd?rf::mix(.55f,1.42f,axial):front||rear?.44f:.32f;
+    damage.engine=rf::clamp(damage.engine+loss*engineExposure);
     const bool wheelStrike=std::abs(local.x)>car.width*.31f && height<car.radius(frontAxle)*1.67f &&
         fromHub<car.radius(frontAxle)*1.37f;
     const float asymmetry=rf::clamp(local.x/(car.width*.40f),-1.f,1.f);
