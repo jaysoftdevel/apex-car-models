@@ -24,6 +24,7 @@ struct VehicleLook {
     bool drawInCamera=true;
     unsigned indicators{};
     float headlampGain=1.f;
+    float tailLampGain=1.f;
 };
 
 class VehicleArt {

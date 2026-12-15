@@ -292,7 +292,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         const float intensity=output*look.headlampGain*lampOutput*circuit;
         material.emissive={intensity*lamp.r,intensity*lamp.g,intensity*lamp.b,1};
     } else if (name=="Tail lens") {
-        const float intensity=(.21f*look.headlight+1.40f*look.brake)*lampOutput;
+        const float intensity=(.21f*look.headlight*look.tailLampGain+1.40f*look.brake)*lampOutput;
         material.emissive={intensity,intensity*.044f,intensity*.018f,1};
     } else if (name=="Stop lens") {
         const float intensity=1.96f*look.brake*lampOutput;
