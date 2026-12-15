@@ -109,7 +109,7 @@ float Vehicle::steeringLimit(float speedMps) const {
     const float aeroLoad=rf::clamp(1.f+downforce/weight,.78f,1.8f);
     const float speedSquared=std::max(144.f,absoluteSpeed*absoluteSpeed);
     // At road speed, cap the requested turn radius by available lateral acceleration.
-    const float adhesion=std::atan(s.wheelbase*gravity*setup.grip*aeroLoad*.87f/speedSquared);
+    const float adhesion=std::atan(s.wheelbase*gravity*setup.grip*aeroLoad*.93f/speedSquared);
     const float limit=rf::mix(movingLimit,std::min(movingLimit,adhesion),highwaySteering(absoluteSpeed));
     const float speedRatio=absoluteSpeed/6.3f;
     const float square=speedRatio*speedRatio;
@@ -348,7 +348,7 @@ float Vehicle::controlSteering(const Control& input,V3 forward,V3 side,V3 up,flo
     const float requestedInput=rf::clamp(input.steer,-1.f,1.f);
     // Digital keys get a progressive rack request at speed. Neutral goes straight to the return spring.
     if (input.digitalSteering && requestedInput!=0.f) {
-        const float rate=rf::mix(26.f,6.2f,smoothStep(7.f,45.f,travel));
+        const float rate=rf::mix(26.f,8.2f,smoothStep(7.f,45.f,travel));
         keySteering_=approach(keySteering_,requestedInput,keySteering_*requestedInput<0.f?rate*1.86f:rate,dt);
     } else {
         keySteering_=requestedInput;
@@ -374,17 +374,18 @@ float Vehicle::controlSteering(const Control& input,V3 forward,V3 side,V3 up,flo
     const float base=steeringLimit(travel);
     const float frontAuthority=frontLoad>1.f?frontGrip/frontLoad:1.f;
     const float reducedGrip=(1.f-smoothStep(.45f,1.05f,frontAuthority))*contact;
-    const float gripLimit=1.f-.27f*reducedGrip*smoothStep(9.f,39.f,travel)*(1.f-driftBlend)*
-        (1.f-slide);
     const float mass=s.operatingMass(fuel);
     const float frontShare=s.frontWeight;
     // Tire loads already include the aerodynamic forces through the suspension.
     const float acceleration=std::min(frontReserve/frontShare,rearReserve/(1.f-frontShare))/mass;
     const float confidence=contact*smoothStep(.44f,.83f,load/(mass*gravity));
     const float lateralLimit=rf::mix(gravity*setup.grip,rf::clamp(acceleration,gravity*.22f,gravity*2.35f),confidence);
-    const float contactRack=std::atan(s.wheelbase*lateralLimit*.94f/std::max(144.f,travel*travel));
+    // Let a wet tire build the slip angle it needs to turn. The reserve caps
+    // the requested yaw, while the actual wheel angle also has to bend the tread.
+    const float tireCompliance=.98f+.48f*reducedGrip;
+    const float contactRack=std::atan(s.wheelbase*lateralLimit*tireCompliance/std::max(144.f,travel*travel));
     const float rack=rf::mix(base,std::min(base,contactRack),highwaySteering(travel)*confidence*(1.f-driftBlend)*(1.f-slide));
-    const float nominal=steerInput*rack*gripLimit;
+    const float nominal=steerInput*rack;
     const float maxYaw=lateralLimit/std::max(8.f,travel);
     const float driverYaw=rf::clamp(longitudinal*std::tan(nominal)/s.wheelbase,-maxYaw,maxYaw);
     const float allowedSlip=rf::mix(.044f,.33f,driftBlend);
@@ -392,7 +393,10 @@ float Vehicle::controlSteering(const Control& input,V3 forward,V3 side,V3 up,flo
     const float driftYaw=rf::mix(driverYaw,-std::copysign(maxYaw*.59f,slip),driftBlend*slide*.78f);
     // As the driver releases the rack, use light differential braking to settle yaw and sideslip.
     const float realign=(1.f-steeringDemand)*(1.f-driftBlend)*(1.f-smoothStep(.09f,.18f,std::abs(slip)));
-    const float desired=driftYaw+rf::mix(slipError*rf::mix(2.4f,1.70f,driftBlend),slip*1.65f,realign);
+    // A small lateral disturbance should settle on the tire patches. Align
+    // with the direction of travel only as the vehicle develops a real slide.
+    const float followSlip=slip*1.65f*smoothStep(.027f,.103f,std::abs(slip));
+    const float desired=driftYaw+rf::mix(slipError*rf::mix(2.4f,1.70f,driftBlend),followSlip,realign);
     const float excess=yaw-desired;
     const float risk=std::max(smoothStep(allowedSlip,allowedSlip+.12f,std::abs(slip)),
         smoothStep(maxYaw+.13f,maxYaw+.72f,std::abs(yaw))*(1.f-driftBlend));
@@ -408,11 +412,14 @@ float Vehicle::controlSteering(const Control& input,V3 forward,V3 side,V3 up,flo
     const float largeSlide=smoothStep(.11f,.21f,std::abs(slip));
     const float assistance=std::max({driftInput,driftBlend,largeSlide,highSpeed*.88f});
     const float alignment=rf::clamp(frontFlow,-.53f,.53f)*flowControl*assistance;
-    const float trim=rf::clamp(-excess*.127f,-.115f,.115f)*flowControl*assistance*(1.f-.28f*counter);
+    const float neutral=(1.f-smoothStep(.006f,.075f,std::abs(requestedInput)))*contact*highSpeed*
+        (1.f-parkingBrake_)*(1.f-overdrive)*(1.f-slide)*(1.f-smoothStep(.07f,.45f,brake));
+    const float neutralTrim=rf::clamp(-yaw*.075f,-base*.67f,base*.67f)*neutral;
+    const float trim=neutralTrim+rf::clamp(-excess*.127f,-.115f,.115f)*flowControl*assistance*(1.f-.28f*counter);
     const float envelope=std::min(s.steeringLockDegrees*rf::pi/180.f,base+std::abs(alignment+trim)+extra);
     const float requested=rf::clamp(nominal+alignment+trim+std::copysign(extra,steerInput),-envelope,envelope);
     const float centreResponse=(1.f-driftInput)*(1.f-largeSlide)*rf::mix(20.f,15.f,highSpeed);
-    const float response=rf::mix(36.f,8.1f,highSpeed)+slide*contact*10.8f+centreResponse;
+    const float response=rf::mix(36.f,12.4f,highSpeed)+slide*contact*10.8f+centreResponse;
     steering=rf::clamp(rf::mix(steering,requested,rf::dampingWeight(response,dt)),-envelope,envelope);
     if (std::abs(requested-steering)<.00008f) steering=requested;
 

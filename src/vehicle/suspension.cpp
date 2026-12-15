@@ -3,6 +3,7 @@
 #include "vehicle/tire_contact.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace relay {
@@ -144,25 +145,43 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
     const float burnout=burnoutIntent && gear==1 && (rearDrive || s.frontDrive>.93f) && wheelTorque>1.16f*tireBreakaway?
         smoothStep(.79f,.95f,throttle)*smoothStep(.80f,.95f,brake)*(1.f-smoothStep(.95f,2.4f,speed))*
         (1.f-smoothStep(.05f,.25f,parkingBrake_)):0.f;
+    const float driveDirection=gear<0?-1.f:1.f;
+    const bool tractionActive=throttle>.06f && motorTorque_*driveDirection>0.f;
+    const float axleControl=smoothStep(13.f,30.f,speed)*(1.f-smoothStep(.012f,.18f,std::abs(keySteering_)))*
+        (1.f-parkingBrake_)*(1.f-driftBlend)*(1.f-burnout);
+    std::array<float,4> tractionTorque{-1.f,-1.f,-1.f,-1.f};
+    for (unsigned i=0;i<wheels.size();++i) {
+        auto& wheel=wheels[i];
+        const bool front=i<2;
+        const float tireRate=treadModel.verticalRate*s.tread(front)/.265f;
+        wheel.deflection=rf::clamp(wheel.normalLoad/tireRate,0.f,.042f);
+        wheel.springLength+=wheel.deflection;
+        if (!tractionActive || !wheel.grounded || wheel.gripLimit<=0.f ||
+            (front?s.frontDrive:1.f-s.frontDrive)<=0.f) continue;
+        const float poweredSlide=front?0.f:driftBlend*(.56f+.44f*overdrive);
+        const auto& surface=wheel.surface;
+        const float spin=rf::clamp((wheel.slipRatio*driveDirection/surface.peakRatio-.73f-poweredSlide*2.8f)*.62f);
+        const float turning=rf::clamp(std::abs(wheel.slipAngle)/(surface.peakAngle*1.16f));
+        const float reserve=std::sqrt(1.f-(.81f-.47f*poweredSlide)*turning*turning);
+        const float radius=s.radius(front)-wheel.deflection*.36f;
+        tractionTorque[i]=wheel.normalLoad*wheel.gripLimit*radius*reserve*(1.08f+.34f*poweredSlide-.64f*spin);
+    }
     for (unsigned i=0;i<wheels.size();++i) {
         auto& wheel=wheels[i];
         const bool front=i<2;
         const float driveSplit=(front?s.frontDrive:1.f-s.frontDrive)*.5f;
         const auto& surface=wheel.surface;
         const bool missing=missingWheel(i);
-        const float tireRate=treadModel.verticalRate*s.tread(front)/.265f;
-        wheel.deflection=rf::clamp(wheel.normalLoad/tireRate,0.f,.042f);
-        wheel.springLength+=wheel.deflection;
         const float radius=s.radius(front)-wheel.deflection*.36f;
-        const float driveDirection=gear<0?-1.f:1.f;
         float drive=missing?0.f:motorTorque_*driveSplit*(front?1.f:1.f-parkingBrake_);
         if (drive*driveDirection>0.f) drive*=1.f-stability*(.68f-.43f*driftBlend);
-        const float poweredSlide=front?0.f:driftBlend*(.56f+.44f*overdrive);
-        if (wheel.grounded && wheel.gripLimit>0.f && drive*driveDirection>0.f && throttle>.06f) {
-            const float spin=rf::clamp((wheel.slipRatio*driveDirection/surface.peakRatio-.73f-poweredSlide*2.8f)*.62f);
-            const float turning=rf::clamp(std::abs(wheel.slipAngle)/(surface.peakAngle*1.16f));
-            const float reserve=std::sqrt(1.f-(.81f-.47f*poweredSlide)*turning*turning);
-            const float torque=wheel.normalLoad*wheel.gripLimit*radius*reserve*(1.08f+.34f*poweredSlide-.64f*spin);
+        if (tractionTorque[i]>=0.f && drive*driveDirection>0.f) {
+            const float own=tractionTorque[i],opposite=tractionTorque[i^1u];
+            // Unequal grip and wheel loads let one side deliver more drive
+            // than the other. Keep both sides within the weaker contact's
+            // budget when applying power with the rack centred.
+            const float torque=opposite>=0.f && wheels[i^1u].normalLoad>70.f?
+                rf::mix(own,std::min(own,opposite),axleControl):own;
             drive=driveDirection*rf::mix(std::min(std::abs(drive),torque),std::abs(drive),burnout);
         }
         const float inertia=.82f+radius*radius*10.f*(s.tread(front)/.275f);
