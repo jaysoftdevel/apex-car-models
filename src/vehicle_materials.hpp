@@ -44,22 +44,36 @@ inline PaintResponse factoryPaint(const rf::gfx::Material& material) {
 
 inline void paint(rf::gfx::Material& material,Color color,PaintResponse response,float wetness,float dirt) {
     const float water=rf::clamp(wetness);
-    const float dust=rf::clamp(dirt)*(1.f-water*.48f);
+    const float film=water*water;
+    const float droplets=water*(1.f-water);
+    const float dust=rf::clamp(dirt)*(1.f-film*.49f);
     material.albedo=color;
     material.roughness=response.roughness;
     material.metallic=response.metallic;
-    material.clearcoat=response.coat*(1.f-.24f*dust);
-    // Break up a perfectly smooth clearcoat with the variance of the resin,
-    // dirt and water beads. The engine still resolves the gloss with its usual
-    // probe, and rain cannot turn a polished panel into a pin-sharp mirror.
-    const float coatVariance=.0042f+.010f*water+.040f*dust*dust;
-    material.clearcoatRoughness=std::sqrt(response.coatRoughness*response.coatRoughness+coatVariance);
+    material.clearcoat=response.coat*(.94f-.31f*dust);
+    // Droplets spread a resin highlight while a continuous film smooths its
+    // fine texture. Variance keeps the glossy lobe wide enough to sample.
+    const float coatVariance=.0058f+.035f*droplets+.054f*dust*dust;
+    material.clearcoatRoughness=std::sqrt(response.coatRoughness*response.coatRoughness*(1.f-.26f*film)+coatVariance);
+    material.normalScale*=1.f-.24f*film-.17f*dust;
     material.wetness=.28f*water;
-    material.dust=.52f*dust;
-    // Sampled in chassis space so the clear resin's subtle texture travels
-    // with the panel without adding broad mottling to livery textures.
-    material.detail={310.f,.021f,.008f,.019f};
+    material.dust=.46f*dust;
+    const float flake=(.73f+.68f*response.metallic)*(1.f-.57f*film);
+    // The renderer filters the grain at the pixel footprint. Sample it in
+    // chassis space so highlights move with the car and match across panels.
+    material.detail={285.f,.025f*flake,.010f*flake,.024f*flake};
     material.probeReflectionsOnly=true;
+}
+
+struct LampCoverResponse {
+    float transmission, surfaceHaze;
+};
+
+inline LampCoverResponse lampCoverResponse(float wetness,float dirt,float intact) {
+    const float water=rf::clamp(wetness);
+    const float contamination=.12f*rf::clamp(dirt)*(1.f-.38f*water)+.036f*water;
+    return {1.f-contamination,
+        contamination+.18f*water*(1.f-water)+.29f*(1.f-rf::clamp(intact))};
 }
 
 inline void rubber(rf::gfx::Material& material,float wetness,float dirt) {

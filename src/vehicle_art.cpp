@@ -245,6 +245,9 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         material.roughness=std::clamp(material.roughness,.083f,.13f);
         material.glassIOR=front?1.52f:1.50f;
         material.grazingOpacity=.06f;
+        // Keep clear panes transparent and let the reflected highlight respond
+        // to the same moisture and surface contamination as the bodywork.
+        material.roughness+=.052f*vehicle_material::lampCoverResponse(look.wetness,look.dirt,1.f).surfaceHaze;
         material.probeReflectionsOnly=true;
         if (smokedCanopy) {
             material.albedo.r*=.63f;
@@ -263,30 +266,33 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
             material.albedo.b*=transmission;
             material.albedo.a=std::min(.51f,material.albedo.a+opacity);
         }
-    } else if (name=="Head projector") {
-        material.roughness=.19f;
+    } else if (name=="Head projector" || name=="Head cover" || name=="Daytime ring") {
         const auto lamp=headlightTint();
-        const float intensity=5.8f*look.headlight*look.headlampGain*lampOutput;
-        material.emissive={intensity*lamp.r,intensity*lamp.g,intensity*lamp.b,1};
-    } else if (name=="Head cover") {
-        const auto lamp=headlightTint();
-        // The cover scatters a small amount of light. The projector and DRLs feed HDR bloom.
-        const float intensity=.095f*look.headlight*look.headlampGain*lampOutput;
-        material.emissive={intensity*lamp.r,intensity*lamp.g,intensity*lamp.b,1};
-        material.roughness=std::max(.093f,material.roughness)+(1.f-lampOutput)*.26f;
-        material.probeReflectionsOnly=true;
-        if (part.optics==OpticalSurface::HeadCover) {
-            material.glassIOR=1.49f;
-            material.glassReflectance=0.f;
-            material.grazingOpacity=.06f;
-            material.glassThickness=0.f;
+        const auto cover=vehicle_material::lampCoverResponse(look.wetness,look.dirt,lampOutput);
+        const float circuit=look.damage?1.f-.61f*look.damage->engine:1.f;
+        float output=0.f;
+        if (name=="Head projector") {
+            material.roughness=.17f;
+            output=4.0f*look.headlight*cover.transmission;
+        } else if (name=="Daytime ring") {
+            output=(.53f+.48f*look.headlight)*cover.transmission;
+        } else {
+            // Transparent polycarbonate keeps a small reflected highlight.
+            // Scatter belongs on the cover and the projector supplies the core.
+            output=(.049f+.30f*cover.surfaceHaze)*look.headlight;
+            material.roughness=std::clamp(material.roughness,.076f,.16f)+cover.surfaceHaze*.48f;
+            material.probeReflectionsOnly=true;
+            if (part.optics==OpticalSurface::HeadCover) {
+                material.glassIOR=1.57f;
+                material.glassReflectance=0.f;
+                material.grazingOpacity=.043f;
+                material.glassThickness=0.f;
+            }
         }
-    } else if (name=="Daytime ring") {
-        const float intensity=(.64f+1.65f*look.headlight)*look.headlampGain*lampOutput;
-        const auto tint=headlightTint();
-        material.emissive={intensity*tint.r,intensity*tint.g,intensity*tint.b,1};
+        const float intensity=output*look.headlampGain*lampOutput*circuit;
+        material.emissive={intensity*lamp.r,intensity*lamp.g,intensity*lamp.b,1};
     } else if (name=="Tail lens") {
-        const float intensity=(.24f*look.headlight+1.48f*look.brake)*lampOutput;
+        const float intensity=(.21f*look.headlight+1.40f*look.brake)*lampOutput;
         material.emissive={intensity,intensity*.044f,intensity*.018f,1};
     } else if (name=="Stop lens") {
         const float intensity=1.96f*look.brake*lampOutput;
@@ -320,11 +326,15 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     const bool rearCover=part.optics==OpticalSurface::TailCover;
     if (name=="Tail lens" || name=="Stop lens" || name=="Reverse lens" || rearCover) {
         const bool reversing=name=="Reverse lens";
-        const float grime=rf::clamp(look.dirt*.56f+(1.f-lampOutput)*.72f);
+        const auto cover=vehicle_material::lampCoverResponse(look.wetness,look.dirt,lampOutput);
+        const float haze=rf::clamp(cover.surfaceHaze*2.f);
+        material.emissive.r*=cover.transmission;
+        material.emissive.g*=cover.transmission;
+        material.emissive.b*=cover.transmission;
         material.metallic=0.f;
-        material.roughness=rf::mix(rearCover?.17f:.32f,rearCover?.37f:.51f,grime);
+        material.roughness=rf::mix(rearCover?.135f:.32f,rearCover?.38f:.51f,haze);
         material.clearcoat=rearCover?.82f:.55f;
-        material.clearcoatRoughness=rf::mix(.14f,.34f,grime);
+        material.clearcoatRoughness=rf::mix(.131f,.36f,haze);
         material.thinTransmission=(rearCover?.19f:.40f)*lampOutput;
         material.subsurfaceRadius=rearCover?.0032f:.006f;
         material.subsurfaceColor=reversing?Color{.87f,.90f,1.f,1.f}:Color{1.f,.091f,.028f,1.f};
