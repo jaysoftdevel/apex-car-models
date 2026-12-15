@@ -23,6 +23,7 @@ struct VehicleLook {
     float speed{}, rpm{}, spoilerDeployment{};
     bool drawInCamera=true;
     unsigned indicators{};
+    float headlampGain=1.f;
 };
 
 class VehicleArt {

@@ -15,6 +15,16 @@ from mathutils import Matrix, Vector
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_gritline_engine_bay as engine_bay
+import build_gritline_modern as modern
+import build_gritline_nose as nose
+import build_gritline_rear_details as rear_details
+import build_gritline_studio as studio
+import build_gritline_surfaces as finishes
+from build_gritline_cabin_details import add_cabin_details
+from build_gritline_front_details import front_bumper, front_fascia, front_reflectors
+from build_gritline_glazing import close_rear_quarter_pillar
+from build_gritline_proportions import FRONT_SEAT_ANGLE, PEDAL_X, REAR_SEAT_ANGLE, resize_cabin
 from export_mustang import png
 from export_vehicle import export
 
@@ -41,17 +51,28 @@ def material(name, color, roughness, metallic=0, coat=0, transmission=0):
     return mat
 
 
-def texture(mat, folder, name, pixels):
-    path = folder / (name + '.png')
-    path.write_bytes(png(pixels))
-    image = bpy.data.images.load(str(path))
-    image.name = name
-    image.pack()
-    mat.use_nodes = True
+def texture(mat, folder, name, pixels, *, normal_strength=0.):
+    image = bpy.data.images.get(name)
+    if image is None:
+        path = folder / (name + '.png')
+        path.write_bytes(png(pixels))
+        image = bpy.data.images.load(str(path))
+        image.name = name
+        if normal_strength:
+            image.colorspace_settings.name = 'Non-Color'
+        image.pack()
     nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    shader = nodes.get('Principled BSDF')
     node = nodes.new('ShaderNodeTexImage')
     node.image = image
-    mat.node_tree.links.new(node.outputs['Color'], nodes.get('Principled BSDF').inputs['Base Color'])
+    if normal_strength:
+        normal = nodes.new('ShaderNodeNormalMap')
+        normal.inputs['Strength'].default_value = normal_strength
+        links.new(node.outputs['Color'], normal.inputs['Color'])
+        links.new(normal.outputs['Normal'], shader.inputs['Normal'])
+    else:
+        links.new(node.outputs['Color'], shader.inputs['Base Color'])
 
 
 def surface(name, group, points, faces, mat, *, smooth=False, uv=None, near=False):
@@ -85,19 +106,19 @@ def patch(name, group, shape, nx, ny, mat, *, reverse=False, near=False, repeat=
     return surface(name, group, points, faces, mat, smooth=True, uv=uv, near=near)
 
 
-def block(name, group, center, size, mat, *, radius=.008, angle=0, near=False):
+def block(name, group, center, size, mat, *, radius=.008, angle=0, near=False, soft=False):
     x, y, z = (m*.5 for m in size)
     points = [(-x,-y,-z),(x,-y,-z),(x,y,-z),(-x,y,-z),
               (-x,-y,z),(x,-y,z),(x,y,z),(-x,y,z)]
     faces = [(3,2,1,0),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)]
     uv = [(p[0]*22+p[1]*9, p[2]*24+p[1]*17) for p in points]
-    obj = surface(name, group, points, faces, mat, uv=uv, near=near)
+    obj = surface(name, group, points, faces, mat, smooth=soft, uv=uv, near=near)
     obj.location = center
     obj.rotation_euler.x = angle
     if radius:
         bevel = obj.modifiers.new('Pressed edge radius', 'BEVEL')
         bevel.width = radius
-        bevel.segments = 2
+        bevel.segments = 6 if soft else 2
         bevel.harden_normals = True
         normal = obj.modifiers.new('Panel normals', 'WEIGHTED_NORMAL')
         normal.keep_sharp = True
@@ -233,7 +254,7 @@ def lower_body(m):
             patch('Dark rubber lined inner wheelhouse','body',lambda u,v:(
                 sign*(.662-.100*v),-station+.311*cos(3.14159*u),WHEEL_RADIUS+.326*sin(3.14159*u)),
                 32,2,m['liner'],reverse=sign<0)
-        tube('Molded door rub strip','body',[side(-.772+1.50*i/28,.481,sign,.004) for i in range(29)],.015,m['trim'])
+        rear_details.side_trim(m,sys.modules[__name__],sign)
         door = [(-.714,.796),(-.710,.633),(-.675,.455),(-.630,.331),(-.565,.304),(.421,.304),
                 (.580,.327),(.669,.499),(.751,.667),(.779,.781)]
         long=profile_spline(((0,-.714),(1,-.710),(2,-.675),(3,-.630),(4,-.565),(5,.421),
@@ -267,10 +288,7 @@ def lower_body(m):
     block('Oxidized muffler','body',(.405,1.54,.225),(.238,.38,.108),m['exhaust'],radius=.041)
     ring('Hollow rolled tailpipe outlet','exhaust',(.561,2.003,.290),[(0,.029),(.009,.032),(.018,.031),
          (.018,.024),(.005,.023)],m['exhaust'],segments=24,longitudinal=True)
-    block('Engine oil pan behind the fascia','engine_bay',(0,-1.15,.501),(.81,.66,.29),m['under'],radius=.039)
-    block('Valve cover','engine_bay',(0,-1.19,.67),(.675,.344,.074),m['exhaust'],radius=.015)
-    for x in (-.237,-.079,.079,.237):
-        tube('Ignition lead','engine_bay',[(x,-1.08,.712),(x+.015,-1.13,.732),(x+.047,-1.29,.706)],.009,m['trim'],near=True)
+    engine_bay.build(m,block,tube,patch)
 
 
 def exterior_panels(m):
@@ -285,48 +303,37 @@ def exterior_panels(m):
         tube('Flush hood to fender gap','body',[hood(sign*.98,i/46) for i in range(47)],.0024,m['gasket'])
     for position in (.013,.991):
         tube('Hood cross-car gap','body',[hood(2*i/58-1,position) for i in range(59)],.0024,m['gasket'])
-    for sign,group in ((1,'bumper_front'),(-1,'bumper_rear')):
-        back=sign<0
-        def bumper(u,v):
-            across=2*u-1
-            top=.468-.013*abs(across)**2
-            bottom=sill(sign*FASCIA_JOIN)+.005
-            bulge=(.043 if back else .049)*sin(3.14159*v)**.75
-            return fascia_point(sign,across,bottom+(top-bottom)*v,bulge)
-        def bumper_return(u,v,top):
-            x,y,z=bumper(u,1. if top else 0.)
-            return x*(1-.054*v),y+sign*.152*v,z+(.014 if top else .027)*v
-        patch('Impact cover with swept wraparound corners',group,bumper,45,11,m['trim'],reverse=back)
-        patch('Upper bumper return',group,lambda u,v:bumper_return(u,v,True),40,3,m['trim'],reverse=back)
-        patch('Lower bumper return',group,lambda u,v:bumper_return(u,v,False),40,3,m['under'],reverse=not back)
-        tube('Bumper belt moulding',group,[bumper(i/60,.78) for i in range(61)],.008,m['trim'])
-        face_group='rear_deck' if back else 'body'
-        def panel(u,v):
-            k=2*u-1
-            y=.451-.008*k*k
-            crown=(.805-.037*k*k) if back else hood(k,1)[2]
-            return fascia_point(sign,k,y+(crown-y)*v)
-        patch('Painted fascia panel between lamp housings',face_group,panel,48,12,m['paint'],reverse=back)
-        tube('Fascia and bumper panel gap',face_group,[panel(i/60,.035) for i in range(61)],.0024,m['gasket'])
-        if back:
-            tube('Rear hatch drop glass sill','body',[panel(i/60,.996) for i in range(61)],.006,m['gasket'])
-        plate_height=.563 if back else .419
-        face_insert('Plate rubber recess',face_group if back else group,sign,0,plate_height,.217,.048,
-                    .030 if back else .054,m['gasket'])
-        face_insert('Debossed and discoloured unbranded plate',face_group if back else group,sign,0,plate_height,.194,.036,
-                    .036 if back else .060,m['plate'])
-        for side_sign in (-1,1):
-            screw=fascia_point(sign,side_sign*.159,plate_height+.019,.039 if back else .063)
-            block('Recessed plate screw',face_group if back else group,screw,(.006,.006,.006),m['exhaust'],radius=.001,near=True)
-    face_insert('Recessed centre cooling grille','body',1,0,.574,.346,.065,.012,m['intake'])
-    face_insert('Separate lower radiator shield','bumper_front',1,0,.323,.431,.046,.048,m['intake'])
-    for z in (.537,.553,.570,.587,.604,.620):
-        tube('Fitted cooling grille louver','body',[fascia_point(1,.315*(2*i/24-1),z,.016) for i in range(25)],.0035,m['trim'],sides=6)
-    for k in range(15):
-        cross=.056*(k-7)
-        center=fascia_point(1,cross,.321,.052)
-        block('Recessed lower radiator upright','bumper_front',center,(.009,.008,.072),m['darksteel'],radius=.001,near=True)
-    block('Recessed hatch handle','rear_deck',fascia_point(-1,0,.691,.014),(.181,.032,.024),m['trim'],radius=.006)
+    group='bumper_front'
+
+    def bumper(u,v):
+        across=2*u-1
+        top=.468-.013*abs(across)**2
+        bottom=sill(FASCIA_JOIN)+.005
+        bulge=.049*sin(3.14159*v)**.75
+        return fascia_point(1,across,bottom+(top-bottom)*v,bulge)
+
+    def bumper_return(u,v,top):
+        x,y,z=bumper(u,1. if top else 0.)
+        return x*(1-.054*v),y+.152*v,z+(.014 if top else .027)*v
+
+    front_bumper(m,bumper,surface,block)
+    patch('Upper bumper return',group,lambda u,v:bumper_return(u,v,True),40,3,m['trim'])
+    patch('Lower bumper return',group,lambda u,v:bumper_return(u,v,False),40,3,m['under'],reverse=True)
+    tube('Bumper belt moulding',group,[bumper(i/60,.78) for i in range(61)],.008,m['trim'])
+
+    def panel(u,v):
+        k=2*u-1
+        base=.469-.013*k*k
+        return fascia_point(1,k,base+(hood(k,1)[2]-base)*v)
+
+    front_fascia(m,panel,surface)
+    tube('Fascia and bumper panel gap','body',[panel(i/60,0) for i in range(61)],.0024,m['gasket'])
+    face_insert('Plate rubber recess',group,1,0,.419,.217,.048,.054,m['gasket'])
+    face_insert('Debossed and discoloured unbranded plate',group,1,0,.419,.194,.036,.060,m['plate'])
+    for sign in (-1,1):
+        screw=fascia_point(1,sign*.159,.438,.063)
+        block('Recessed plate screw',group,screw,(.006,.006,.006),m['exhaust'],radius=.001,near=True)
+    rear_details.end_panels(m,sys.modules[__name__])
     for k in range(10):
         s=-.50+.031*k
         height=.395+.010*sin(k*2.7)
@@ -365,8 +372,8 @@ def greenhouse(m):
     def profile(u,v,sign):
         station=-1.783+2.636*u
         topStation=-1.522+1.979*u
-        z=.799+v*(.544+.037*sin(u*3.14159))
-        x=.757-.121*v+.009*sin(u*3.14159)
+        z=.799+v*(.558+.008*sin(u*3.14159))
+        x=.757-.121*v+.009*(1-v)*sin(u*3.14159)
         return sign*x,-(station+(topStation-station)*v),z
     for label,group,shape,rev in (('Laminated windshield','windshield',windshield,False),
                                   ('Rear hatch glass','window_rear',backlight,True)):
@@ -390,7 +397,8 @@ def greenhouse(m):
                 s=profile(station,v,sign)
                 return tuple(g[axis]*(1-u)+s[axis]*u for axis in range(3))
             patch(label,'body',pillar,4,22,m['paint'],reverse=(sign<0)!=reverse)
-        for a,b in ((.04,.245),(.26,.538),(.556,.955)):
+        close_rear_quarter_pillar(patch,profile,sign,m['paint'],.04)
+        for a,b in ((.04,.393),(.427,.958)):
             def pane(u,v):
                 return profile(a+(b-a)*u,v,sign)
             bank='pos' if sign>0 else 'neg'
@@ -398,11 +406,13 @@ def greenhouse(m):
             outline = [pane(i/10,0) for i in range(10)]+[pane(1,i/6) for i in range(6)]+[
                 pane(1-i/10,1) for i in range(10)]+[pane(0,1-i/6) for i in range(6)]
             tube('Side glass weatherstrips','body',outline,.009,m['gasket'],loop=True)
-        for u in (.12,.25,.548,.976):
-            tube('Pressed steel window pillar','body',[profile(u,v,sign) for v in np.linspace(0,1,16)],.030,m['paint'])
+        for lo,hi in ((.393,.427),(.958,1.)):
+            patch('Pressed steel window pillar','body',lambda u,v:profile(lo+(hi-lo)*u,v,sign),
+                  6,22,m['paint'],reverse=sign>0)
     def roof(u,v):
         k=2*u-1
-        return (.638*k,-(-1.61+2.115*v),1.357+(1-k*k)*(.043+.035*sin(3.14159*v)))
+        arch=sin(3.14159*v)
+        return (.636*k,1.522-1.979*v,1.357+.008*arch+(1-k*k)*(.036+.030*arch))
     patch('Shallow crowned steel roof','body',roof,25,34,m['paint'],reverse=True)
     for at,face,reverse in ((0,backlight,False),(1,windshield,True)):
         def crossmember(u,v):
@@ -421,7 +431,7 @@ def greenhouse(m):
     for i in range(5):
         v=.15+.12*i
         tube('Rear window defogger wire','window_rear',[backlight(u,v) for u in np.linspace(.075,.925,14)],.0011,m['grid'],near=True,sides=5)
-    tube('Flexible radio aerial','body',[(-.43,1.43,1.363),(-.43,1.52,1.465),(-.48,1.67,1.658)],.004,m['trim'],near=True)
+    tube('Flexible radio aerial','body',[(-.43,1.40,1.378),(-.43,1.50,1.447),(-.48,1.61,1.615)],.004,m['trim'],near=True)
 
 
 def lamps(m):
@@ -441,19 +451,12 @@ def lamps(m):
         front_cross,tail_cross = sign*.605,sign*.752
         face_insert('Thin molded headlight bezel',front,1,front_cross,.586,.225,.083,.012,m['gasket'])
         face_insert('Headlight opaque lining and seal',front,1,front_cross,.586,.209,.073,.018,m['liner'])
-        face_insert('Inset stamped halogen reflector',front,1,front_cross,.587,.185,.061,.021,m['projector'])
-        for i in range(11):
-            cross=front_cross+sign*(.032*(i-5))
-            margin=.050-.010*abs(i-5)/5
-            coords=[fascia_point(1,cross,.587+delta,.024) for delta in (-margin,margin)]
-            tube('Pressed flutes inside the halogen lens',front,coords,.0015,m['projector'],near=True,sides=5)
+        front_reflectors(m,front,front_cross,sign,fascia_point,surface,block)
         face_insert('Curved clear halogen cover',front,1,front_cross,.587,.193,.065,.037,m['head'])
         face_insert('Protected front amber indicator','signal_front_'+bank,1,sign*.881,.582,.042,.062,.025,m['indicator'])
         face_insert('Tail lamp rubber lip',rear,-1,tail_cross,.670,.184,.105,.017,m['gasket'])
         face_insert('Opaque taillight casing',rear,-1,tail_cross,.670,.174,.095,.023,m['liner'])
-        face_insert('Red prismatic rear position and brake lens',rear,-1,tail_cross,.712,.156,.037,.036,m['tail'])
-        face_insert('Fitted rear reversing lens',rear,-1,tail_cross,.605,.155,.020,.034,m['reverse'])
-        face_insert('Rear amber lens','signal_rear_'+bank,-1,tail_cross,.650,.155,.021,.036,m['indicator'])
+        rear_details.tail_lenses(m,sys.modules[__name__],tail_cross,rear,'signal_rear_'+bank)
         for x in (tail_cross-.084,tail_cross+.084):
             center=fascia_point(-1,x,.756,.029)
             block('Taillight module captive screw',rear,center,(.006,.006,.007),m['exhaust'],radius=.001,near=True)
@@ -532,8 +535,6 @@ def cabin(m):
     block('Quiet gray cabin floor','cabin',(0,.188,.359),(1.418,2.588,.066),m['carpet'])
     block('Low center tunnel','cabin',(0,.24,.455),(.229,1.789,.146),m['dash'],radius=.051)
     block('Injection molded stock dashboard','cabin',(0,-.66,.787),(1.435,.448,.184),m['dash'],radius=.057)
-    block('Upper instrument brow','cabin',(-.361,-.703,.900),(.438,.271,.104),m['dash'],radius=.041)
-    block('Black gauge pod','cabin',(-.367,-.545,.860),(.314,.040,.093),m['gasket'],radius=.018)
     for x in (-.579,-.126,.132,.575):
         block('Rectangular dashboard vent recess','cabin',(x,-.432,.823),(.108,.025,.058),m['gasket'],radius=.006)
         for k in range(4):
@@ -542,28 +543,26 @@ def cabin(m):
     block('Cream fabric dome lamp','cabin',(0,-.17,1.350),(.132,.073,.018),m['plate'],radius=.009,near=True)
     for sign in (-1,1):
         x=sign*.377
-        block('Fabric seat cushion','cabin',(x,.142,.550),(.493,.563,.136),m['cloth'],radius=.057)
-        block('Upholstered seat back','cabin',(x,.333,.821),(.435,.143,.536),m['cloth'],radius=.061,angle=.166)
-        block('Cloth headrest','cabin',(x,.37,1.130),(.309,.145,.143),m['cloth'],radius=.033)
+        block('Fabric seat cushion','cabin',(x,.142,.550),(.493,.563,.136),m['cloth'],radius=.057,soft=True)
+        block('Upholstered seat back','cabin',(x,.333,.821),(.435,.143,.536),m['cloth'],radius=.061,angle=FRONT_SEAT_ANGLE,soft=True)
+        block('Cloth headrest','cabin',(x,.387,1.150),(.309,.123,.114),m['cloth'],radius=.033,angle=FRONT_SEAT_ANGLE,soft=True)
         for side_sign in (-1,1):
             across=x+side_sign*.172
             coords=[(across,-.103+j*.015,.600+.012*sin(3.14159*j/23)) for j in range(24)]
             tube('Seat cushion bolster piping','cabin',coords,.0029,m['belt'],near=True,sides=5)
             block('Cloth seat side bolster','cabin',(across,.274,.829),(.083,.090,.407),m['cloth'],
-                  radius=.037,angle=.166)
-            tube('Exposed headrest post','cabin',[(x+side_sign*.079,.361,1.048),(x+side_sign*.079,.366,1.103)],
+                  radius=.037,angle=FRONT_SEAT_ANGLE,soft=True)
+            tube('Exposed headrest post','cabin',[(x+side_sign*.079,.372,1.062),(x+side_sign*.079,.381,1.116)],
                  .007,m['exhaust'],near=True,sides=8)
         block('Door card with window crank','cabin',(sign*.713,.08,.605),(.115,1.654,.393),m['dash'],radius=.033)
         block('Molded armrest','cabin',(sign*.647,.075,.638),(.132,.451,.055),m['under'],radius=.022)
         block('Door card pocket and pull cup','cabin',(sign*.645,.168,.490),(.066,.443,.071),m['gasket'],radius=.018)
         tube('Manual window winding lever','cabin',[(sign*.640,-.364,.674),(sign*.606,-.355,.617)],.012,m['exhaust'],near=True)
-        tube('Seat belt webbing','cabin',[(sign*.689,.42,1.176),(sign*.685,.389,.973),
-                                        (sign*.556,.413,.567),(sign*.226,.238,.502)],.013,m['belt'],near=True)
-        block('Seat-belt release','cabin',(sign*.161,.193,.500),(.055,.105,.052),m['indicator'],radius=.011,near=True)
+        block('Seat-belt release','cabin',(sign*.161,.193,.500),(.055,.105,.052),m['terminal'],radius=.011,near=True)
     block('Rear cloth bench cushion','cabin',(0,1.038,.527),(1.323,.545,.141),m['cloth'],radius=.054)
-    block('Folding rear seatback','cabin',(0,1.344,.723),(1.318,.181,.482),m['cloth'],radius=.052,angle=.11)
+    block('Folding rear seatback','cabin',(0,1.344,.723),(1.318,.181,.482),m['cloth'],radius=.052,angle=REAR_SEAT_ANGLE,soft=True)
     block('Parcel shelf','cabin',(0,1.628,.757),(1.333,.527,.053),m['carpet'],radius=.012)
-    block('Plastic glove box cover','cabin',(.410,-.435,.758),(.478,.034,.126),m['dash'],radius=.014)
+    block('Plastic glove box cover','cabin',(-.410,-.435,.758),(.478,.034,.126),m['dash'],radius=.014)
     block('Factory radio cassette slot','cabin',(0,-.423,.763),(.235,.035,.092),m['gasket'],radius=.007)
     block('Faded radio display','cabin',(.038,-.404,.783),(.098,.004,.018),m['display'],radius=.002)
     for x in (-.081,.087):
@@ -576,28 +575,18 @@ def cabin(m):
         block('Rubber gear gaiter fold','cabin',(.027,y-.21,.477+(.211-y)*.089),(.122,.032,.028),m['gasket'],radius=.006,near=True)
     tube('Mechanical hand brake lever','cabin',[(.086,.352,.488),(.090,.109,.533),(.09,.062,.546)],.022,m['trim'])
     block('Hand brake release button','cabin',(.090,.049,.551),(.017,.018,.018),m['exhaust'],radius=.003,near=True)
-    for i,x in enumerate((-.492,-.365,-.256)):
+    for i,x in enumerate(PEDAL_X):
         block('Rubber pedal '+str(i),'cabin',(x,-.655,.461+i*.012),(.055,.035,.062),m['trim'],radius=.005,angle=-.31)
-    pivot=(-.382,-.387,.831)
+    pivot=(.382,-.387,.831)
     bpy.context.scene['relay_pivot_steering']=(pivot[0],pivot[2],-pivot[1])
     wheel = [(pivot[0]+.162*cos(tau*i/48),pivot[1]-.071*sin(tau*i/48),pivot[2]+.155*sin(tau*i/48)) for i in range(48)]
     tube('Three-spoke wheel with worn rim','steering',wheel,.018,m['steering'],loop=True,sides=10)
-    for i in range(3):
-        angle=tau*(i+.884)/3
+    for angle in (.10, tau*.5-.10, tau*.75):
         tube('Round steering spoke','steering',[pivot,(pivot[0]+.137*cos(angle),pivot[1]-.058*sin(angle),
                                                       pivot[2]+.132*sin(angle))],.020,m['dash'])
     block('Steering horn center','steering',pivot,(.138,.064,.109),m['dash'],radius=.025)
-    tube('Turn indicator stalk','cabin',[(-.433,-.474,.831),(-.565,-.444,.848)],.009,m['trim'],near=True,sides=6)
-    tube('Wiper speed stalk','cabin',[(-.334,-.472,.827),(-.204,-.435,.799)],.009,m['trim'],near=True,sides=6)
-    for x in (-.442,-.305):
-        center=(x,-.521,.864)
-        gauge = [(x+.040*cos(tau*i/28),center[1],.864+.040*sin(tau*i/28)) for i in range(28)]
-        tube('Stamped instrument bezel','cabin',gauge,.005,m['exhaust'],loop=True,near=True)
-        for i in range(9):
-            angle=tau*(.09+.08*i)
-            tick=[(x+r*cos(angle),center[1]+.003,.864+r*sin(angle)) for r in (.027,.034)]
-            tube('Analog instrument tick','cabin',tick,.0018,m['plate'],near=True,sides=5)
-        tube('Analog instrument pointer','cabin',[center,(x+.012,center[1]+.006,.894)],.0024,m['tail'],near=True)
+    tube('Turn indicator stalk','cabin',[(.433,-.474,.831),(.565,-.444,.848)],.009,m['trim'],near=True,sides=6)
+    tube('Wiper speed stalk','cabin',[(.334,-.472,.827),(.204,-.435,.799)],.009,m['trim'],near=True,sides=6)
     block('Rearview mirror adhesive shoe','cabin',(0,-.515,1.289),(.043,.023,.032),m['gasket'],radius=.005)
     tube('Windshield-mounted mirror stalk','cabin',[(0,-.505,1.286),(0,-.468,1.271),(0,-.439,1.252)],
          .008,m['trim'])
@@ -637,35 +626,10 @@ def custom_finishes(folder):
         'cloth': material('Seat cloth',(.137,.133,.107),.84),
         'belt': material('Woven belt',(.07,.057,.044),.81),
         'display': material('Green radio display',(.24,.34,.14),.61),
+        'terminal': material('Insulated red terminal',(.23,.042,.032),.80),
     }
-    rng=np.random.default_rng(16)
-    y,x=np.mgrid[0:256,0:256]/255.
-    fade=.89+.017*np.sin(x*11+y*9)+.027*np.cos(y*18+x*5)+.011*rng.normal(size=x.shape)
-    chips=(rng.random(x.shape)<.006) & ((y>.69) | (x>.83))
-    fade=np.clip(fade,0.77,.999)
-    fade[chips]=.63
-    texture(mats['paint'],folder,'Gritline paint wear',np.uint8(255*np.repeat(fade[...,None],3,axis=2)))
-    weave=.46+.057*np.sin(x*256*3.14159)*np.sin(y*256*3.14159)
-    wear=.16+.045*np.sin(y*21+x*19)+.042*rng.normal(size=x.shape)
-    cloth=np.clip((weave+wear)[...,None]*np.array([.78,.74,.61])*255,0,255)
-    texture(mats['cloth'],folder,'Gritline cabin cloth',cloth.astype(np.uint8))
+    finishes.apply(mats,folder,texture)
     return mats
-
-
-def save_authoring_view(scene_path, paint):
-    # The game tints the neutral wear atlas with the active paint finish.
-    # Give the editable scene that same tint after exporting its neutral atlas.
-    nodes=paint.node_tree.nodes
-    links=paint.node_tree.links
-    base=nodes.get('Principled BSDF').inputs['Base Color']
-    source=base.links[0].from_socket
-    tint=nodes.new('ShaderNodeMixRGB')
-    tint.blend_type='MULTIPLY'
-    tint.inputs[0].default_value=1.
-    tint.inputs[2].default_value=(*PAINT,1.)
-    links.new(source,tint.inputs[1])
-    links.new(tint.outputs[0],base)
-    bpy.ops.wm.save_as_mainfile(filepath=str(scene_path.resolve()),compress=True)
 
 
 def main():
@@ -679,17 +643,21 @@ def main():
     scene['relay_ride']=RIDE
     scene['model']='Gritline 16'
     with TemporaryDirectory(prefix='gritline-surfaces-') as tmp:
-        m=custom_finishes(Path(tmp))
+        folder=Path(tmp)
+        m=custom_finishes(folder)
         lower_body(m)
         exterior_panels(m)
         greenhouse(m)
         lamps(m)
         wheels(m)
         cabin(m)
-        bpy.context.view_layer.update()
+        add_cabin_details(sys.modules[__name__],m,folder)
+        resize_cabin(scene)
+        nose.apply(scene,sys.modules[__name__],'Hatchback')
+        modern.refit(scene,sys.modules[__name__],'Hatchback')
         export(args.glb.resolve())
         if args.blend:
-            save_authoring_view(args.blend,m['paint'])
+            studio.save(args.blend,m['paint'],PAINT)
 
 
 if __name__=='__main__':

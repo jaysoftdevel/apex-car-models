@@ -13,9 +13,13 @@ struct CareerCarRating {
     unsigned raceClass{};     // Performance hardware only.
     unsigned stockClass{};
     unsigned classLimit{};
+    unsigned performanceScore{};
 };
 
 // Derived from the saved model, hardware and finishes. Driving settings, damage and fuel do not affect a rating.
 CareerCarRating careerCarRating(CarClass,const Tune& tune={},const BodyStyle& style={});
+
+// Select compatible performance hardware as close as possible to the target score.
+std::optional<Tune> tuneForRaceClass(CarClass,const CareerCarRating& target);
 
 } // namespace relay

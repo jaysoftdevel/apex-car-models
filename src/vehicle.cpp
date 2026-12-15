@@ -8,6 +8,10 @@ namespace relay {
 
 using namespace vehicle_detail;
 
+namespace {
+float highwaySteering(float speed) { return smoothStep(27.f,44.f,speed); }
+}
+
 float steeringFromStick(float stick) {
     const float travel=rf::clamp((std::abs(stick)-.10f)/.90f);
     return std::copysign(travel*rf::mix(.64f,1.f,travel),stick);
@@ -101,23 +105,30 @@ float Vehicle::steeringLimit(float speedMps) const {
     const auto& s=spec();
     const float rackLock=s.steeringLockDegrees*rf::pi/180.f;
     const float movingLimit=s.wheelbase*(.0046f+5.18f/std::pow(12.f+absoluteSpeed,1.57f));
+    const float weight=s.operatingMass(fuel)*gravity;
+    const float aeroLoad=rf::clamp(1.f+downforce/weight,.78f,1.8f);
+    const float speedSquared=std::max(144.f,absoluteSpeed*absoluteSpeed);
+    // At road speed, cap the requested turn radius by available lateral acceleration.
+    const float adhesion=std::atan(s.wheelbase*gravity*setup.grip*aeroLoad*.87f/speedSquared);
+    const float limit=rf::mix(movingLimit,std::min(movingLimit,adhesion),highwaySteering(absoluteSpeed));
     const float speedRatio=absoluteSpeed/6.3f;
     const float square=speedRatio*speedRatio;
     const float movingBlend=1.f/(1.f+square*square);
     // Retain more of the mechanical lock below city speeds without changing highway response.
     const float parkingAssist=.77f*(1.f-smoothStep(4.2f,14.8f,absoluteSpeed));
-    return rf::mix(movingLimit,rackLock,rf::mix(movingBlend,1.f,parkingAssist));
+    return rf::mix(limit,rackLock,rf::mix(movingBlend,1.f,parkingAssist));
 }
 float Vehicle::healthPower() const { return rf::clamp(1.f-damage.engine*.91f-damage.body*.13f,.08f,1.f); }
 float Vehicle::engineLoad() const {
     const float ratio=driveRatio();
     return ratio==0.f?0.f:rf::clamp(motorTorque_/(ratio*.88f*setup.torque),-1.f,1.f);
 }
-float Vehicle::condition() const {
-    if (damage.body>=.995f || damage.engine>=.98f) return 0.f;
-    const float tire=*std::max_element(damage.tires.begin(),damage.tires.end());
-    return rf::clamp(1.f-std::max({damage.body,damage.engine,damage.aero*.74f,tire*.62f}));
+float Damage::condition() const {
+    if (body>=.995f || engine>=.98f) return 0.f;
+    const float tire=*std::max_element(tires.begin(),tires.end());
+    return rf::clamp(1.f-std::max({body,engine,aero*.74f,tire*.62f}));
 }
+float Vehicle::condition() const { return damage.condition(); }
 float Vehicle::driveRatio() const { return (gear<0?-spec().reverseRatio:gear==0?0:spec().gears[unsigned(gear-1)])*setup.finalDrive; }
 Mat4 Vehicle::pose(float alpha) const {
     return rf::compose(rf::mix(previous.position,state.position,alpha),rf::slerp(previous.rotation,state.rotation,alpha));
@@ -316,17 +327,19 @@ float Vehicle::controlSteering(const Control& input,V3 forward,V3 side,V3 up,flo
     const float yaw=rf::dot(state.angularVelocity,up);
     const float forwardMotion=input.reverse?0.f:smoothStep(2.f,8.f,longitudinal);
     const float highSpeed=smoothStep(13.f,54.f,travel);
-    float load=0.f,grip=0.f,frontLoad=0.f,frontGrip=0.f;
+    float load=0.f,frontLoad=0.f,frontGrip=0.f,frontReserve=0.f,rearReserve=0.f;
     unsigned contacts=0;
     for (unsigned index=0;index<wheels.size();++index) {
         const auto& wheel=wheels[index];
         if (!wheel.grounded || wheel.normalLoad<70.f) continue;
         load+=wheel.normalLoad;
-        grip+=wheel.normalLoad*wheel.gripLimit;
+        const float peak=wheel.normalLoad*wheel.gripLimit;
+        const float reserve=std::sqrt(std::max(0.f,peak*peak-wheel.longitudinalForce*wheel.longitudinalForce));
         if (index<2) {
             frontLoad+=wheel.normalLoad;
-            frontGrip+=wheel.normalLoad*wheel.gripLimit;
-        }
+            frontGrip+=peak;
+            frontReserve+=reserve;
+        } else rearReserve+=reserve;
         ++contacts;
     }
     const float contact=forwardMotion*smoothStep(.36f,.82f,up.y)*std::min(1.f,float(contacts)*.34f);
@@ -363,9 +376,16 @@ float Vehicle::controlSteering(const Control& input,V3 forward,V3 side,V3 up,flo
     const float reducedGrip=(1.f-smoothStep(.45f,1.05f,frontAuthority))*contact;
     const float gripLimit=1.f-.27f*reducedGrip*smoothStep(9.f,39.f,travel)*(1.f-driftBlend)*
         (1.f-slide);
-    const float nominal=steerInput*base*gripLimit;
-    const float lateralAuthority=load>1.f?rf::clamp(grip/load,.30f,1.65f):1.f;
-    const float maxYaw=(gravity*lateralAuthority)*(1.f+rf::clamp(downforce/(s.mass*gravity),0.f,.8f))/std::max(8.f,travel);
+    const float mass=s.operatingMass(fuel);
+    const float frontShare=s.frontWeight;
+    // Tire loads already include the aerodynamic forces through the suspension.
+    const float acceleration=std::min(frontReserve/frontShare,rearReserve/(1.f-frontShare))/mass;
+    const float confidence=contact*smoothStep(.44f,.83f,load/(mass*gravity));
+    const float lateralLimit=rf::mix(gravity*setup.grip,rf::clamp(acceleration,gravity*.22f,gravity*2.35f),confidence);
+    const float contactRack=std::atan(s.wheelbase*lateralLimit*.94f/std::max(144.f,travel*travel));
+    const float rack=rf::mix(base,std::min(base,contactRack),highwaySteering(travel)*confidence*(1.f-driftBlend)*(1.f-slide));
+    const float nominal=steerInput*rack*gripLimit;
+    const float maxYaw=lateralLimit/std::max(8.f,travel);
     const float driverYaw=rf::clamp(longitudinal*std::tan(nominal)/s.wheelbase,-maxYaw,maxYaw);
     const float allowedSlip=rf::mix(.044f,.33f,driftBlend);
     const float slipError=std::copysign(std::max(0.f,std::abs(slip)-allowedSlip),slip);

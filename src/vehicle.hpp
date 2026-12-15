@@ -7,10 +7,13 @@
 
 namespace relay {
 enum class CarClass { Boss302, GtrR35, ChallengerHellcat, AcuraNsx, Chiron300Plus, AudiTtRs, CorvetteC7, SupraA90, Nissan350z, ClassicHatchback, AudiRs7, HondaPrelude, ToyotaCorolla, HondaCivicFk8, PorscheCarrera2, NissanSkylineR34, TeslaModelSP100d, Nissan300zx, PorscheCaymanGt4, MercedesAmgGtR, SupraA80,
-    QuarryRs, Ironwood57, MeridianR6, VeloraGt, CipherGt, ArgentX10, VesperR, EmberlineS, CalderaR, FoundryGt, Count };
+    QuarryRs, Ironwood57, MeridianR6, VeloraGt, CipherGt, ArgentX10, VesperR, EmberlineS, CalderaR, FoundryGt, Count,
+    GritlineCompact, GritlineSedan, GritlineWagon, GritlineRoadster, GritlineVan, GritlinePickup, ModelCount };
 inline constexpr auto productionCar=CarClass::HondaPrelude;
 inline constexpr auto careerStarterCar=CarClass::ClassicHatchback;
+// Count is the persistent catalog boundary. Traffic-only IDs never enter player saves.
 inline constexpr unsigned carCount=unsigned(CarClass::Count);
+inline constexpr unsigned carModelCount=unsigned(CarClass::ModelCount);
 inline constexpr unsigned legacyCarCount=unsigned(CarClass::QuarryRs);
 inline constexpr std::array playableCars{productionCar,CarClass::QuarryRs,CarClass::Ironwood57,
     CarClass::MeridianR6,CarClass::VeloraGt,CarClass::CipherGt,CarClass::ArgentX10,
@@ -19,18 +22,30 @@ constexpr bool importedCar(CarClass model) {
     return model>=CarClass::QuarryRs && model<CarClass::Count;
 }
 constexpr bool playableCar(CarClass model) { return model==productionCar || model==careerStarterCar || importedCar(model); }
+constexpr bool trafficVariant(CarClass model) {
+    return model>=CarClass::GritlineCompact && model<CarClass::ModelCount;
+}
+constexpr CarClass vehicleCalibrationFamily(CarClass model) {
+    return trafficVariant(model)?careerStarterCar:model;
+}
 unsigned importedCarPrice(CarClass);
 std::string_view vehicleAssetStem(CarClass);
 
 struct AeroSurface {
     // In SI units with height measured from the static contact plane. Positive coefficient means downforce.
     float area{}, coefficient{}, station{}, height{};
+    float span{}, incidenceDegrees{};
 };
 enum AeroPart : unsigned { AeroBody, AeroFront, AeroFloor, AeroDiffuser, AeroRearWing, AeroPartCount };
+struct AeroSideSurface {
+    float area{};
+    V3 center{};
+};
 struct AeroLayout {
     std::array<AeroSurface,AeroPartCount> surfaces;
     float floorClearance;
     bool activeRearWing = false;
+    std::array<AeroSideSurface,2> sides{};
 };
 inline constexpr float wheelMountHeight=.035f;
 inline constexpr unsigned chargingCentsPerKwh=36;
@@ -170,6 +185,7 @@ struct PanelScar {
     float visualCrush() const;
 };
 struct Damage {
+    float condition() const;
     float body{}, engine{}, aero{}, alignment{};
     std::array<float,4> tires{};
     bool hoodLost{}, wingLost{};
@@ -188,6 +204,7 @@ struct AeroFlow {
     float speed{}, forward = 1.f, vertical{};
     float frontRideDelta{}, rearRideDelta{};
     float spoilerDeployment{};
+    float frontGround=1.f,rearGround=1.f;
 };
 struct AeroLoads {
     std::array<float,AeroPartCount> surfaces{};

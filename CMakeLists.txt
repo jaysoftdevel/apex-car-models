@@ -1,5 +1,6 @@
 add_library(relay-vehicles STATIC
     src/car_rating.cpp
+    src/career_head_art.cpp
     src/driver_art.cpp
     src/driver_fit.cpp
     src/paint_finishes.cpp

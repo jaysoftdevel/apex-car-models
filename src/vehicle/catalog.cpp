@@ -1,4 +1,5 @@
 #include "vehicle.hpp"
+#include "vehicle/aero_geometry.hpp"
 #include "vehicle/calibration.hpp"
 #include "vehicle/imported_catalog.hpp"
 
@@ -6,6 +7,8 @@
 #include <cmath>
 #include <istream>
 #include <ostream>
+#include <stdexcept>
+#include <string>
 
 namespace relay {
 
@@ -146,11 +149,11 @@ constexpr CarSpec nissan350z{
 };
 constexpr CarSpec classicHatchback{
     "Gritline 16", "USED CITY HATCH", "FWD / 1.6L I4 / 5MT",
-    "A high-mileage three-door with faded maroon paint, a primer fender and a modest 66 kW four-cylinder.",
+    "A high-mileage three-door with faded maroon paint, rounded fenders and a modest 66 kW four-cylinder.",
     "Gritline 16 used vehicle calibration",
     {0.335f,0.045f,0.062f,1.f}, 985.f,128.f,3450.f,66.2f,5550.f,790.f,6300.f,
     4.06f,3.18f,1.f,0.616f,
-    4.f,1.69f,1.434f,2.49f,0.755f,0.345f,0.563f,
+    4.f,1.69f,1.323f,2.49f,0.755f,0.345f,0.563f,
     {1.418f,1.418f},{0.287f,0.287f},{0.185f,0.185f},
     24600.f,0.890f,1475.f,0.670f,49.f,
     {3.455f,1.94f,1.286f,0.912f,0.745f},5,4,0.2f,
@@ -160,6 +163,50 @@ constexpr CarSpec classicHatchback{
       {0.252f,0.232f},169.f / 3.6f},
     "gritline-16", "GRITLINE 16"
 };
+
+struct TrafficBody {
+    std::string_view name, category, asset;
+    float length, height, wheelbase;
+    float mass, frontWeight, drag;
+};
+
+constexpr std::array trafficBodies{
+    TrafficBody{"Gritline Compact","CITY COMPACT","gritline-compact",3.699f,1.323f,2.248f,957.f,.616f,.65f},
+    TrafficBody{"Gritline Sedan","SEDAN","gritline-sedan",4.461f,1.323f,2.633f,1130.f,.600f,.66f},
+    TrafficBody{"Gritline Wagon","WAGON","gritline-wagon",4.502f,1.355f,2.653f,1200.f,.587f,.72f},
+    TrafficBody{"Gritline Roadster","ROADSTER","gritline-roadster",4.049f,1.258f,2.427f,1005.f,.592f,.75f},
+    TrafficBody{"Gritline Van","CARGO VAN","gritline-van",4.488f,1.581f,2.682f,1325.f,.573f,.91f},
+    TrafficBody{"Gritline Pickup","PICKUP","gritline-pickup",4.370f,1.323f,2.663f,1278.f,.587f,.80f},
+};
+constexpr auto firstTrafficVariant=unsigned(CarClass::GritlineCompact);
+static_assert(firstTrafficVariant+trafficBodies.size()==carModelCount);
+
+constexpr auto trafficSpecs=[] {
+    std::array<CarSpec,trafficBodies.size()> result{};
+    for (std::size_t i=0;i<trafficBodies.size();++i) {
+        const auto& body=trafficBodies[i];
+        auto spec=classicHatchback;
+        spec.name=body.name;
+        spec.category=body.category;
+        spec.selectorName=body.name;
+        spec.description="A Gritline road vehicle configured for city traffic.";
+        spec.mass=body.mass;
+        spec.frontWeight=body.frontWeight;
+        spec.length=body.length;
+        spec.width=1.731f;
+        spec.height=body.height;
+        spec.wheelbase=body.wheelbase;
+        // The GLBs share a front hub at +1.245 m in chassis coordinates.
+        spec.frontOverhang=spec.length*.5f-1.245f;
+        spec.halfHeight=body.category=="CARGO VAN"?.396f:classicHatchback.halfHeight;
+        spec.dragArea=body.drag;
+        spec.spring*=spec.mass/classicHatchback.mass;
+        spec.brakeTorque*=spec.mass/classicHatchback.mass;
+        result[i]=spec;
+    }
+    return result;
+}();
+
 constexpr CarSpec audiRs7{
     "Overpass Eight", "SPORT FASTBACK", "AWD / 4.0L TWIN-TURBO V8 / 8AT", "Twin-turbo V8, eight-speed automatic and rear-biased all-wheel drive.", "Overpass Eight vehicle calibration",
     {0.061f,0.193f,0.341f,1.f}, 2075.f,800.f,2050.f,441.f,6000.f,690.f,6800.f,
@@ -316,13 +363,63 @@ constexpr CarSpec toyotaSupraA80{
 };
 constexpr std::array cars{mustang,gtr,hellcat,nsx,chiron,audi,corvette,supra,nissan350z,classicHatchback,audiRs7,hondaPrelude,toyotaCorolla,hondaCivicFk8,porscheCarrera2,nissanSkylineR34,teslaP100d,nissan300zx,porscheCaymanGt4,mercedesAmgGtR,toyotaSupraA80};
 static_assert(cars.size()==legacyCarCount);
+
+CarSpec withMeasuredAerodynamics(CarSpec spec,std::string_view model) {
+    const auto found=std::ranges::find(vehicleAeroGeometry,model,&VehicleAeroGeometry::model);
+    if (found==vehicleAeroGeometry.end()) throw std::logic_error("Missing aerodynamic geometry for "+std::string(model));
+    const auto& geometry=*found;
+    auto& surfaces=spec.aero.surfaces;
+    const bool winged=geometry.wingSpan>0.f;
+    const bool factoryWing=surfaces[AeroRearWing].area>0.f;
+    // The projected underside includes exposed suspension and open edges.
+    // Use effective areas calibrated for splitters, floors and rear exits.
+    const std::array fractions{1.f,winged?.48f:.40f,factoryWing?.61f:.48f,winged?.40f:.29f,1.f};
+    for (unsigned part=0;part<AeroPartCount;++part) {
+        const auto& measured=geometry.projections[part];
+        auto& surface=surfaces[part];
+        surface.area=measured.area*fractions[part];
+        surface.station=measured.station/spec.length;
+        surface.height=spec.ride+measured.height;
+    }
+    if (winged && !factoryWing) {
+        surfaces[AeroFront].coefficient=std::max(surfaces[AeroFront].coefficient,.29f);
+        surfaces[AeroFloor].coefficient=std::max(surfaces[AeroFloor].coefficient,.105f);
+    }
+    auto& wing=surfaces[AeroRearWing];
+    wing.span=geometry.wingSpan;
+    wing.incidenceDegrees=geometry.wingIncidenceDegrees;
+    spec.aero.activeRearWing=spec.aero.activeRearWing && winged;
+    for (unsigned side=0;side<spec.aero.sides.size();++side) {
+        const auto& panel=geometry.projections[AeroPartCount+side];
+        spec.aero.sides[side]={panel.area,{0.f,panel.height,panel.station}};
+    }
+    const float nominalFrontalArea=spec.width*spec.height*.78f;
+    spec.dragArea*=rf::clamp(surfaces[AeroBody].area/nominalFrontalArea,.82f,1.20f);
+    return spec;
+}
 }
 
 const CarSpec& carSpec(CarClass car) {
-    return importedCar(car)?importedCatalog.at(unsigned(car)-legacyCarCount).spec:cars.at(unsigned(car));
+    if (car==CarClass::Count) throw std::out_of_range("Invalid vehicle model");
+    static const auto fleet=[] {
+        std::array<CarSpec,carModelCount> result{};
+        std::ranges::copy(cars,result.begin());
+        for (unsigned i=0;i<importedCatalog.size();++i)
+            result[legacyCarCount+i]=importedCatalog[i].spec;
+        std::ranges::copy(trafficSpecs,result.begin()+firstTrafficVariant);
+        for (const auto model:playableCars) {
+            auto& spec=result[unsigned(model)];
+            spec=withMeasuredAerodynamics(spec,model==productionCar?"daybreak-20":spec.soundProfile);
+        }
+        for (unsigned i=firstTrafficVariant;i<result.size();++i)
+            result[i]=withMeasuredAerodynamics(result[i],trafficBodies[i-firstTrafficVariant].asset);
+        return result;
+    }();
+    return fleet.at(unsigned(car));
 }
 unsigned importedCarPrice(CarClass car) { return importedCatalog.at(unsigned(car)-legacyCarCount).price; }
 std::string_view vehicleAssetStem(CarClass car) {
+    if (trafficVariant(car)) return trafficBodies.at(unsigned(car)-firstTrafficVariant).asset;
     return car==productionCar?std::string_view("daybreak-20"):carSpec(car).soundProfile;
 }
 std::ostream& writeTune(std::ostream& out,const Tune& tune,TuneFormat format) {

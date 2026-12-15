@@ -27,6 +27,25 @@ constexpr std::array seats{
     std::pair{CarClass::FoundryGt,SeatProfile{-.326f,.24f}},
 };
 
+// Rear cushion stations and lateral centres measured on the runtime LOD0 cabins.
+struct RearRow { float station,width,recline; };
+constexpr std::array rearRows{
+    std::pair{productionCar,RearRow{-.96f,.32f,.21f}},
+    std::pair{CarClass::QuarryRs,RearRow{-1.19f,.32f,.22f}},
+    std::pair{CarClass::Ironwood57,RearRow{-.99f,.34f,.23f}},
+    std::pair{CarClass::VesperR,RearRow{-.84f,.30f,.19f}},
+    std::pair{CarClass::EmberlineS,RearRow{-1.14f,.33f,.21f}},
+    std::pair{careerStarterCar,RearRow{-1.02f,.34f,.11f}},
+    std::pair{CarClass::GritlineCompact,RearRow{-.91f,.33f,.11f}},
+    std::pair{CarClass::GritlineSedan,RearRow{-1.17f,.34f,.11f}},
+    std::pair{CarClass::GritlineWagon,RearRow{-1.16f,.34f,.11f}},
+};
+
+const RearRow* rearRow(CarClass model) {
+    const auto row=std::ranges::find(rearRows,model,&std::pair<CarClass,RearRow>::first);
+    return row==rearRows.end()?nullptr:&row->second;
+}
+
 struct HeightSample {
     float x,z,limit;
     float y=-std::numeric_limits<float>::infinity();
@@ -81,22 +100,26 @@ DriverFit::Rim measureRim(const jsd::MeshAsset& mesh,const Mat4& basis) {
 
 } // namespace
 
-V3 DriverFit::spine(float height,float brake) const {
+V3 SeatFit::spine(float height,float brake) const {
     const float angle=backAngle(brake);
     return hips+V3{0,std::cos(angle),std::sin(angle)}*(height*stature);
 }
 
+unsigned vehicleSeatCount(CarClass model) {
+    return rearRow(model)?4u:2u;
+}
+
 DriverFit measureDriverFit(CarClass model,const jsd::SceneAsset& asset,const VehicleFitment& shell) {
     const auto& spec=carSpec(model);
-    const auto profile=std::ranges::find(seats,model,&std::pair<CarClass,SeatProfile>::first);
-    const auto seat=profile==seats.end()?SeatProfile{-spec.length*.041f,.12f}:profile->second;
+    const auto profile=std::ranges::find(seats,vehicleCalibrationFamily(model),&std::pair<CarClass,SeatProfile>::first);
+    const auto front=profile==seats.end()?SeatProfile{-spec.length*.041f,.12f}:profile->second;
     const auto transforms=jsd::sampleAnimation(asset,-1,0.f);
     const auto frame=rf::compose({0,0,-spec.massCenter()});
     const auto materialName=[&](const jsd::MeshAsset& mesh)->std::string_view {
         return mesh.material<0?std::string_view{}:asset.materials[std::size_t(mesh.material)].name;
     };
     DriverFit fit;
-    V3 hub{spec.width*.20f,.30f,seat.station+.51f};
+    V3 hub{spec.width*.20f,.30f,front.station+.51f};
     for (std::size_t i=0;i<asset.nodes.size();++i) {
         const auto& node=asset.nodes[i];
         if (node.name!="LOD0/steering") continue;
@@ -111,11 +134,23 @@ DriverFit measureDriverFit(CarClass model,const jsd::SceneAsset& asset,const Veh
         break;
     }
 
-    HeightSample cushion{hub.x,seat.station,.14f};
-    const float heelStation=std::clamp(hub.z+.25f,seat.station+.57f,seat.station+.89f);
+    const auto* rear=rearRow(model);
+    fit.seats=vehicleSeatCount(model);
+    const std::array<SeatProfile,maximumVehicleSeats> anchors{front,front,
+        rear?SeatProfile{rear->station,rear->recline}:front,rear?SeatProfile{rear->station,rear->recline}:front};
+    const std::array offsets{hub.x,-hub.x,rear?rear->width:0.f,rear?-rear->width:0.f};
+    std::array<HeightSample,maximumVehicleSeats> cushions{};
+    std::array<std::array<HeightSample,2>,maximumVehicleSeats> heels{};
     const float heelWidth=std::clamp(spec.width*.055f,.087f,.108f);
-    std::array<HeightSample,2> heels{{{hub.x-heelWidth,heelStation,-.055f},
-                                     {hub.x+heelWidth,heelStation+.016f,-.055f}}};
+    for (unsigned index=0;index<fit.seats;++index) {
+        const float station=anchors[index].station;
+        const float heelStation=index<2u?std::clamp(hub.z+.25f,station+.53f,station+.86f):
+            std::min(station+.54f,front.station-.30f);
+        cushions[index]=HeightSample{offsets[index],station,.15f};
+        for (unsigned side=0;side<2u;++side)
+            heels[index][side]=HeightSample{offsets[index]+(side==0u?-heelWidth:heelWidth),
+                heelStation+(side==1u?.016f:0.f),-.056f};
+    }
     for (std::size_t i=0;i<asset.nodes.size();++i) {
         const auto& node=asset.nodes[i];
         // Meridian's seats and footwell are baked into its targa tub mesh.
@@ -125,9 +160,9 @@ DriverFit measureDriverFit(CarClass model,const jsd::SceneAsset& asset,const Veh
             const auto& mesh=asset.meshes[std::size_t(index)];
             const auto material=materialName(mesh);
             const bool tubTrim=tub && material=="Coated trim";
-            const bool cushions=material=="Seat cloth" || material=="Black leather" || tubTrim;
+            const bool cushionMaterial=material=="Seat cloth" || material=="Black leather" || tubTrim;
             const bool footwell=material=="Cabin carpet" || material=="Cabin graphite" || material=="Soft dash" || tubTrim;
-            if (!cushions && !footwell) continue;
+            if (!cushionMaterial && !footwell) continue;
             const auto vertex=[&](std::size_t corner) {
                 const auto point=mesh.indices.empty()?corner:std::size_t(mesh.indices[corner]);
                 return rf::transformPoint(transforms[i],mesh.vertices[point].p);
@@ -135,30 +170,38 @@ DriverFit measureDriverFit(CarClass model,const jsd::SceneAsset& asset,const Veh
             const auto count=mesh.indices.empty()?mesh.vertices.size():mesh.indices.size();
             for (std::size_t triangle=0;triangle+2<count;triangle+=3) {
                 const auto a=vertex(triangle),b=vertex(triangle+1),c=vertex(triangle+2);
-                if (cushions) cushion.test(a,b,c);
-                if (footwell) for (auto& sample:heels) sample.test(a,b,c);
+                for (unsigned seat=0;seat<fit.seats;++seat) {
+                    if (cushionMaterial) cushions[seat].test(a,b,c);
+                    if (footwell) for (auto& sample:heels[seat]) sample.test(a,b,c);
+                }
             }
         }
     }
 
-    fit.backrest=seat.recline;
-    fit.hips={hub.x,cushion.value(-.082f)+.087f,seat.station-spec.massCenter()};
-    for (unsigned side=0;side<heels.size();++side) {
-        const auto& sample=heels[side];
-        fit.heels[side]={sample.x,sample.value(-spec.ride+.125f)+.052f,sample.z-spec.massCenter()};
-    }
-
-    // Use the narrowest roof clearance around the resting head. Above an open
-    // targa cabin the shell height can be its floor rather than its roofline.
-    const float headStation=seat.station-std::sin(seat.recline)*.50f;
-    float roof=spec.height-spec.ride;
-    for (const float x:{hub.x-.105f,hub.x,hub.x+.105f})
-        for (const float z:{headStation-.12f,headStation,headStation+.12f}) {
-            const float top=shell.top(x,z,roof);
-            if (top>fit.hips.y+.44f) roof=std::min(roof,top);
+    for (unsigned index=0;index<fit.seats;++index) {
+        auto& fitted=index==0u?static_cast<SeatFit&>(fit):fit.passengers[index-1u];
+        const auto anchor=anchors[index];
+        const float across=offsets[index];
+        fitted.backrest=anchor.recline;
+        fitted.hips={across,cushions[index].value(-.082f)+.082f,anchor.station-spec.massCenter()};
+        for (unsigned side=0;side<2u;++side) {
+            const auto& sample=heels[index][side];
+            const float floor=std::min(sample.value(-spec.ride+.125f),fitted.hips.y-.175f);
+            fitted.heels[side]={sample.x,floor+.050f,sample.z-spec.massCenter()};
         }
-    fit.stature=std::clamp((roof-fit.hips.y-.045f)/.618f,.74f,1.06f);
-    fit.eyes=fit.spine(.503f)+V3{0,.032f,.081f}*fit.stature;
+
+        // The narrowest roof section around the head limits seated height.
+        // Below an open roof, floor geometry is excluded by the clearance test.
+        float roof=spec.height-spec.ride;
+        const float headStation=anchor.station-std::sin(anchor.recline)*.50f;
+        for (const float x:{across-.093f,across,across+.093f})
+            for (const float z:{headStation-.087f,headStation,headStation+.104f}) {
+                const float top=shell.top(x,z,roof);
+                if (top>fitted.hips.y+.41f) roof=std::min(roof,top);
+            }
+        fitted.stature=std::clamp((roof-fitted.hips.y-.046f)/.618f,index<2u?.67f:.59f,index<2u?1.035f:.96f);
+        fitted.eyes=fitted.spine(.503f)+V3{0,.032f,.081f}*fitted.stature;
+    }
     return fit;
 }
 

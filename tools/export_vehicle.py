@@ -150,6 +150,7 @@ def planar_uv(triangles):
 def export(path):
     scene=bpy.context.scene
     ride=scene["relay_ride"]
+    traffic=bool(scene.get("relay_traffic_export"))
     parts=[obj for obj in scene.objects if obj.type=="MESH" and not obj.get("preview_only")]
     for obj in parts:
         if "relay_subdivision_cap" in obj:
@@ -161,7 +162,10 @@ def export(path):
     slots={o.name:{i:(s.material or fallback).name for i,s in enumerate(o.material_slots)} or {0:fallback.name} for o in parts}
     names={m for mapping in slots.values() for m in mapping.values()}
     glb=Glb()
-    ids=materials(glb,[bpy.data.materials[name] for name in names])
+    finishes=[bpy.data.materials[name] for name in names]
+    ids=materials(glb,finishes)
+    planar_materials={mat.name for mat in finishes if mat.get("relay_planar_uv")}
+    planar_materials.update(("Steering rim","Black leather","Seat cloth","Soft dash"))
     pivots={}
     for key in scene.keys():
         if key.startswith("relay_pivot_"):
@@ -192,6 +196,10 @@ def export(path):
                 ratio=max(ratio,(1.,.51,.27)[lod])
             if group.startswith(("speed_","speedometer","tachometer")):
                 ratio=1.
+            elif traffic and (len(obj.data.polygons)>3 or obj.modifiers):
+                # Traffic bodies share the close, mid and distant fitments,
+                # with lighter meshes for queues of cars on the same road.
+                ratio*= (.79,.67,.53)[lod]
             slot_groups=obj["relay_slot_groups"].split(",") if "relay_slot_groups" in obj else ()
             key=lambda index:(slot_groups[index] if index<len(slot_groups) else group,
                                slots[obj.name].get(index,fallback.name))
@@ -203,7 +211,7 @@ def export(path):
                         triangles=triangles[:,[0,2,1]]
                     if mat=="Tire" and part in pivots:
                         apply_tread_uv(triangles,pivots[part])
-                    elif mat in {"Steering rim","Black leather","Seat cloth","Soft dash"}:
+                    elif mat in planar_materials:
                         planar_uv(triangles)
                     for target,mask in sorted_group(part,triangles[:,:,:3]):
                         if mask.any():

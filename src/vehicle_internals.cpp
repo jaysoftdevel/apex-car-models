@@ -256,12 +256,13 @@ bool VehicleStructureView::sees(const Mat4& basis,const rf::VisibilityBounds& bo
 VehicleInternals::VehicleInternals(gfx::Renderer& renderer,const CarSpec& car,const jsd::SceneAsset& asset)
     : renderer_(renderer) {
     const auto transforms=jsd::sampleAnimation(asset,-1,0.f);
-    const bool authoredRearBay=std::ranges::any_of(asset.nodes,[](const auto& node) {
+    const bool authoredBay=std::ranges::any_of(asset.nodes,[](const auto& node) {
         return node.name=="LOD1/engine_bay" && !node.meshes.empty();
     });
+    const auto engineCover=car.frontWeight>=.49f?CrashPart::Hood:CrashPart::RearDeck;
     try {
         for (const auto& panel:panels) {
-            if (panel.detached==CrashPart::RearDeck && authoredRearBay) continue;
+            if (authoredBay && panel.detached==engineCover) continue;
             add(panel.detached,panel.out,fittedStructure(asset,car,panel,transforms));
         }
         for (unsigned i=0;i<4u;++i)

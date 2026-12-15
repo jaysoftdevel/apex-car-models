@@ -19,6 +19,8 @@ bool adjustableFoil(const CarSpec& spec,AeroPart part) {
     return part==AeroRearWing || (part==AeroFront && spec.aero.floorClearance<.07f);
 }
 float stockIncidence(const CarSpec& spec,AeroPart part) {
+    const auto& surface=spec.aero.surfaces[part];
+    if (surface.span>0.f) return surface.incidenceDegrees;
     if (part==AeroFront) return 9.f;
     if (spec.aero.activeRearWing) return 9.f;
     return spec.aero.floorClearance<.07f?10.5f:8.f;
@@ -36,7 +38,8 @@ float bodyDrag(const Setup& setup,const Damage& damage,const AeroFlow& flow) {
 struct PanelLoad { float down{}, drag{}; };
 PanelLoad panelLoad(const CarSpec& spec,const Setup& setup,const Damage& damage,const AeroFlow& flow,AeroPart part) {
     const auto& surface=spec.aero.surfaces[part];
-    if (surface.area==0.f || flow.forward<=0.f || flow.speed<.01f || (part==AeroRearWing && damage.wingLost)) return {};
+    if (surface.area==0.f || flow.forward<=0.f || flow.speed<.01f ||
+        (part==AeroRearWing && damage.missing(CrashPart::Wing))) return {};
     const float stream=flow.speed*std::hypot(flow.forward,flow.vertical);
     const float pressure=.5f*airDensity*stream*stream*smoothStep(.06f,.88f,flow.forward);
     const float pitch=std::atan2(flow.vertical,flow.forward);
@@ -46,21 +49,31 @@ PanelLoad panelLoad(const CarSpec& spec,const Setup& setup,const Damage& damage,
     if (adjustableFoil(spec,part)) {
         const float opening=part==AeroRearWing && spec.aero.activeRearWing?rf::clamp(flow.spoilerDeployment):1.f;
         const float angle=aeroIncidence(spec,setup,part,flow.spoilerDeployment)+pitch;
-        coefficient*=liftPolar(angle)/stockIncidence(spec,part);
-        coefficient*=opening*(1.f-.48f*crash)*(1.f+.071f*kit);
-        if (part==AeroFront) coefficient*=groundEffect(flow.frontRideDelta,clearance,.30f);
-        const float span=spec.width*(part==AeroFront?.976f:spec.aero.activeRearWing?.698f:.88f);
+        const float span=surface.span>0.f?surface.span:
+            spec.width*(part==AeroFront?.976f:spec.aero.activeRearWing?.698f:.88f);
         const float aspect=span*span/surface.area;
+        if (surface.span>0.f) {
+            // A cambered wing reaches zero lift slightly below its chord line.
+            constexpr float camber=2.8f*rf::pi/180.f;
+            const float slope=2.f*rf::pi/(1.f+2.f/(.80f*aspect));
+            coefficient=slope*liftPolar(angle+camber)*rf::pi/180.f;
+        } else coefficient*=liftPolar(angle)/stockIncidence(spec,part);
+        coefficient*=opening*(1.f-.48f*crash)*(1.f+.071f*kit);
+        if (part==AeroFront) coefficient*=rf::mix(1.f,groundEffect(flow.frontRideDelta,clearance,.30f),flow.frontGround);
         dragCoefficient=.038f*opening+coefficient*coefficient/(rf::pi*aspect*.78f);
     } else if (part==AeroFront) {
-        coefficient*=groundEffect(flow.frontRideDelta,clearance,.29f)*rf::clamp(1.f-.84f*pitch,.35f,1.28f)*
-            (1.f+.23f*trim)*(1.f-.52f*crash)*(damage.hoodLost?.62f:1.f);
+        const float ground=rf::mix(1.f,groundEffect(flow.frontRideDelta,clearance,.29f),flow.frontGround);
+        const float fascia=damage.missing(CrashPart::FrontBumper)?.42f:damage.hoodLost?.62f:1.f;
+        coefficient*=ground*rf::clamp(1.f-.84f*pitch,.35f,1.28f)*(1.f+.23f*trim)*(1.f-.52f*crash)*fascia;
         dragCoefficient=.037f+.035f*std::max(0.f,trim);
     } else if (part==AeroFloor || part==AeroDiffuser) {
         const bool floor=part==AeroFloor;
         const float height=floor?(flow.frontRideDelta+flow.rearRideDelta)*.5f:flow.rearRideDelta;
         const float rake=rf::clamp((flow.rearRideDelta-flow.frontRideDelta)/(clearance*1.6f),-1.f,1.f);
-        coefficient*=groundEffect(height,clearance,floor?.55f:.42f)*(1.f+.16f*rake-.19f*rake*rake)*
+        const float support=floor?(flow.frontGround+flow.rearGround)*.5f:flow.rearGround;
+        const float fascia=!floor && damage.missing(CrashPart::RearBumper)?.48f:1.f;
+        coefficient*=groundEffect(height,clearance,floor?.55f:.42f)*rf::mix(.12f,1.f,support)*fascia*
+            (1.f+.16f*rake-.19f*rake*rake)*
             (1.f+(floor?.13f:.21f)*trim)*(1.f-(floor?.28f:.56f)*crash);
         dragCoefficient=(floor?.013f:.041f)*(1.f+.18f*std::max(0.f,trim));
     } else {
@@ -102,18 +115,30 @@ void Vehicle::aerodynamics(jsd::PhysicsWorld& world,const Mat4& basis,V3 up,floa
     const V3 relativeAir=state.velocity-wind;
     if (s.aero.activeRearWing) {
         const float forwardSpeed=rf::dot(relativeAir,forward);
-        if (damage.wingLost || forwardSpeed<35.f/3.6f) spoilerRaised_=false;
+        if (damage.missing(CrashPart::Wing) || forwardSpeed<35.f/3.6f) spoilerRaised_=false;
         else if (forwardSpeed>100.f/3.6f) spoilerRaised_=true;
         spoilerDeployment=approach(spoilerDeployment,float(spoilerRaised_),1.85f,dt);
     }
     downforce=0.f;
+    const float frontGround=(wheels[0].contactBlend+wheels[1].contactBlend)*.5f;
+    const float rearGround=(wheels[2].contactBlend+wheels[3].contactBlend)*.5f;
     const auto sample=[&](V3 velocity) {
         const float airspeed=rf::length(velocity);
         const V3 movement=velocity/std::max(.01f,airspeed);
         return AeroFlow{airspeed,rf::clamp(rf::dot(movement,forward),-1.f,1.f),rf::dot(movement,up),
-            rideDelta_[0],rideDelta_[1],spoilerDeployment};
+            rideDelta_[0],rideDelta_[1],spoilerDeployment,frontGround,rearGround};
     };
     world.force(body,rf::normalized(relativeAir)*(-bodyDrag(setup,damage,sample(relativeAir))));
+    for (const auto& surface:s.aero.sides) {
+        if (surface.area==0.f) continue;
+        const V3 center=rf::transformPoint(basis,surface.center-V3{0,0,s.massCenter()});
+        const V3 velocity=relativeAir+rf::cross(state.angularVelocity,center-state.position);
+        const float crosswind=rf::dot(velocity,side);
+        const float stream=rf::dot(velocity,forward);
+        // Local side flow includes yaw velocity, so both panels resist rotation.
+        const float pressure=.5f*airDensity*crosswind*std::hypot(crosswind,.52f*stream);
+        world.forceAt(body,side*(-.64f*surface.area*pressure),center);
+    }
     for (unsigned i=0;i<s.aero.surfaces.size();++i) {
         const auto part=static_cast<AeroPart>(i);
         if (s.aero.surfaces[i].area==0.f || (up.y<.18f && (part==AeroFloor || part==AeroDiffuser))) continue;

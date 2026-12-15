@@ -4,23 +4,29 @@
 
 namespace relay {
 
-// Positions in the same mass-centre-relative chassis space as the camera and driver.
-struct DriverFit {
+// Positions in the same mass-centre-relative chassis space as the camera.
+struct SeatFit {
+    V3 hips, eyes;
+    std::array<V3,2> heels;
+    float backrest{}, stature=1.f;
+
+    float backAngle(float brake=0.f) const { return -backrest+.10f*rf::clamp(brake); }
+    V3 spine(float height,float brake=0.f) const;
+};
+
+inline constexpr unsigned maximumVehicleSeats=4;
+struct DriverFit : SeatFit {
     struct Rim {
         Mat4 chassis;
         Mat4 fromPlane, toPlane;
         float radius;
     };
-
-    V3 hips, eyes;
-    std::array<V3,2> heels;
-    float backrest{}, stature=1.f;
     std::optional<Rim> rim;
-
-    float backAngle(float brake=0.f) const { return -backrest+.054f*brake; }
-    V3 spine(float height,float brake=0.f) const;
+    std::array<SeatFit,maximumVehicleSeats-1u> passengers{};
+    unsigned seats=2;
 };
 
+unsigned vehicleSeatCount(CarClass);
 DriverFit measureDriverFit(CarClass,const jsd::SceneAsset&,const VehicleFitment&);
 
 } // namespace relay

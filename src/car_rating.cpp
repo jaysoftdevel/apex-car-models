@@ -29,6 +29,12 @@ constexpr std::array<std::array<unsigned,upgradeTiers.size()>,upgradePartCount> 
     {0,27,52,81}  // Supercharger
 }};
 
+constexpr unsigned maxUpgradePoints=[] {
+    unsigned total=0;
+    for (const auto& points:kitPoints) total+=points.back();
+    return total;
+}();
+
 unsigned stockScore(const CarSpec& spec) {
     // Power-to-weight sets the broad speed bands. Grip and brakes distinguish
     // factory chassis that have similar output for their weight.
@@ -62,7 +68,45 @@ CareerCarRating careerCarRating(CarClass model,const Tune& tune,const BodyStyle&
         if (tier!=UpgradeTier::Factory && !workshopKit(model,UpgradePart(index),tier).name.empty())
             performance+=kitPoints[index][unsigned(tier)];
     }
-    return {performance+cosmeticScore(style),std::min(limit,1u+performance/ratingPointsPerClass),stockClass,limit};
+    return {performance+cosmeticScore(style),std::min(limit,1u+performance/ratingPointsPerClass),stockClass,limit,performance};
+}
+
+std::optional<Tune> tuneForRaceClass(CarClass model,const CareerCarRating& target) {
+    const auto factory=careerCarRating(model);
+    if (target.raceClass<factory.stockClass || target.raceClass>factory.classLimit) return {};
+    if (factory.raceClass==target.raceClass && factory.score>=target.score) return Tune{};
+
+    // Keep one legal setup per reachable point total. Each pass fits at most one kit to that part.
+    std::array<std::optional<Tune>,maxUpgradePoints+1u> setups{};
+    setups.front().emplace();
+    for (unsigned part=0;part<upgradePartCount;++part) {
+        const auto previous=setups;
+        for (unsigned stage=1;stage<upgradeTiers.size();++stage) {
+            const auto tier=UpgradeTier(stage);
+            if (workshopKit(model,UpgradePart(part),tier).name.empty()) continue;
+            const unsigned points=kitPoints[part][stage];
+            for (unsigned sum=0;sum+points<setups.size();++sum) {
+                if (!previous[sum] || setups[sum+points]) continue;
+                auto tune=*previous[sum];
+                tune.parts[part]=tier;
+                setups[sum+points]=tune;
+            }
+        }
+    }
+
+    std::optional<Tune> best;
+    unsigned closest=~0u;
+    for (unsigned points=0;points<setups.size();++points) {
+        const unsigned score=factory.score+points;
+        if (!setups[points] || std::min(factory.classLimit,1u+score/ratingPointsPerClass)!=target.raceClass)
+            continue;
+        const unsigned gap=std::max(score,target.score)-std::min(score,target.score);
+        if (gap>=closest) continue;
+        best=setups[points];
+        closest=gap;
+        if (gap==0u) break;
+    }
+    return best;
 }
 
 } // namespace relay

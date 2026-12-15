@@ -49,12 +49,16 @@ inline void paint(rf::gfx::Material& material,Color color,PaintResponse response
     material.roughness=response.roughness;
     material.metallic=response.metallic;
     material.clearcoat=response.coat*(1.f-.24f*dust);
-    material.clearcoatRoughness=std::hypot(response.coatRoughness,.20f*dust);
-    material.wetness=.37f*water;
+    // Break up a perfectly smooth clearcoat with the variance of the resin,
+    // dirt and water beads. The engine still resolves the gloss with its usual
+    // probe, and rain cannot turn a polished panel into a pin-sharp mirror.
+    const float coatVariance=.0042f+.010f*water+.040f*dust*dust;
+    material.clearcoatRoughness=std::sqrt(response.coatRoughness*response.coatRoughness+coatVariance);
+    material.wetness=.28f*water;
     material.dust=.52f*dust;
     // Sampled in chassis space so the clear resin's subtle texture travels
     // with the panel without adding broad mottling to livery textures.
-    material.detail={420.f,.021f,.014f,.029f};
+    material.detail={310.f,.021f,.008f,.019f};
     material.probeReflectionsOnly=true;
 }
 

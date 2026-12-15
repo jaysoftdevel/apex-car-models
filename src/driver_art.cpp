@@ -1,8 +1,10 @@
 #include "driver_art.hpp"
+#include "career_head_art.hpp"
 #include "geometry.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <iostream>
 #include <utility>
 
 namespace relay {
@@ -275,20 +277,45 @@ DriverArt::~DriverArt() {
         for (const auto mesh:pair) if (mesh.value) renderer_.destroyMesh(mesh);
 }
 
-void DriverArt::draw(const VehicleArt& car,const Mat4& pose,const VehicleLook& look,float distance,uint64_t carId,
-                     float time,unsigned detail,bool raceDriver,DriverView view,const DriverAppearance* appearance) {
-    constexpr std::array range{26.f,39.f,55.f,70.f},nearRange{8.f,14.f,23.f,32.f};
-    detail=std::min(detail,3u);
-    if (distance>=range[detail] || !look.drawInCamera) return;
+void DriverArt::prepareCareerHead(unsigned character) {
+    if (loadedCharacter_==character) return;
+    careerHead_.reset();
+    loadedCharacter_=character;
+    try {
+        careerHead_=std::make_unique<CareerHeadArt>(renderer_,character);
+    } catch (const std::exception& error) {
+        std::cerr<<"Apex Relay could not load the career head: "<<error.what()<<'\n';
+    }
+}
 
+void DriverArt::draw(const VehicleArt& car,const Mat4& pose,const VehicleLook& look,float distance,uint64_t carId,
+                     float time,unsigned detail,bool raceDriver,DriverView view,const DriverAppearance* appearance,
+                     unsigned occupiedSeats) {
+    if (!look.drawInCamera) return;
+    constexpr std::array nearRange{9.f,15.f,24.f,34.f};
+    detail=std::min(detail,3u);
+    const auto& cabin=car.driverFit();
+    const bool near=distance<nearRange[detail] || view==DriverView::Cockpit;
+    drawSeat(cabin,pose,look,carId,time,0u,near,raceDriver,view,appearance);
+    if (raceDriver || occupiedSeats==1u) return;
+    for (unsigned seat=1;seat<cabin.seats;++seat)
+        if (occupiedSeats&(1u<<seat))
+            drawSeat(cabin,pose,look,carId,time,seat,near,false,DriverView::Exterior,nullptr);
+}
+
+void DriverArt::drawSeat(const DriverFit& cabin,const Mat4& pose,const VehicleLook& look,uint64_t carId,
+                         float time,unsigned seat,bool near,bool raceDriver,DriverView view,
+                         const DriverAppearance* appearance) {
+    const bool driver=seat==0u;
+    const auto& fit=driver?static_cast<const SeatFit&>(cabin):cabin.passengers[seat-1u];
     constexpr std::array clothing{
         Color{.32f,.43f,.57f,1},Color{.50f,.47f,.40f,1},Color{.48f,.31f,.29f,1},Color{.36f,.42f,.34f,1}};
     constexpr std::array complexions{
         Color{.82f,.62f,.48f,1},Color{.67f,.46f,.33f,1},Color{.47f,.30f,.22f,1},Color{.72f,.55f,.42f,1}};
     constexpr std::array helmetPaint{
         Color{.99f,.94f,.87f,1},Color{.72f,.80f,.94f,1},Color{.97f,.61f,.41f,1},Color{.88f,.86f,.50f,1}};
-    const unsigned style=unsigned(carId>>8u)%unsigned(clothing.size());
-    const auto drawId=carId | (1ull<<39);
+    const unsigned style=(unsigned(carId>>8u)+seat*3u)%unsigned(clothing.size());
+    const auto drawId=(carId | (1ull<<39))+seat*32u;
     const auto skinColor=appearance?appearance->skin:complexions[style];
     const auto helmetColor=appearance?appearance->helmet:helmetPaint[style];
     gfx::Material jacket{appearance?appearance->jacket:clothing[style]};
@@ -313,70 +340,94 @@ void DriverArt::draw(const VehicleArt& car,const Mat4& pose,const VehicleLook& l
     const bool player=view!=DriverView::Exterior;
     const bool cockpit=view==DriverView::Cockpit;
     const float turn=rf::clamp(look.steering*1.8f,-1.f,1.f);
-    const float phase=time*2.15f+float(style)*1.579f;
-    const float yaw=turn*.27f+(look.reverse?.22f:0.f)+std::sin(phase*.42f)*.029f;
-    const auto& fit=car.driverFit();
+    const float phase=time*2.15f+float(style)*1.579f+float(seat)*.42f;
+    const float yaw=driver?turn*.25f+(look.reverse?.22f:0.f)+std::sin(phase*.42f)*.030f:
+        std::sin(phase*.28f)*.14f+std::copysign(.08f,fit.hips.x);
+    const float brake=rf::clamp(look.brake)*(driver?.72f:1.f);
     const float stature=fit.stature;
-    const auto head=fit.spine(.503f,look.brake)+V3{turn*.011f,std::sin(phase)*.003f,0};
-    const auto collar=fit.spine(.370f,look.brake);
-    const auto torso=objectBasis(collar,yaw*.13f)*aroundX(fit.backAngle(look.brake))*
-        rf::compose({}, {},{rf::mix(1.f,stature,.38f),stature,rf::mix(1.f,stature,.44f)});
-    const unsigned lod=distance<nearRange[detail]?0u:1u;
+    const auto sway=V3{turn*(driver?.011f:.017f),std::sin(phase)*.0028f,0}*stature;
+    const auto head=fit.spine(.503f,brake)+sway;
+    const auto collar=fit.spine(.370f,brake)+sway*.56f;
+    const float width=rf::mix(1.f,stature,driver?.42f:.68f);
+    const auto torso=objectBasis(collar,yaw*.13f)*aroundX(fit.backAngle(brake))*
+        rf::compose({}, {},{width,stature,rf::mix(1.f,stature,.52f)});
+    const unsigned lod=near?0u:1u;
     if (!cockpit) {
-        if (appearance && !raceDriver && (!careerAppearance_ || *careerAppearance_!=*appearance)) {
-            std::array<gfx::MeshId,2> heads{};
-            try {
-                for (unsigned i=0;i<heads.size();++i)
-                    heads[i]=renderer_.createMesh(headMesh(false,i==0,appearance));
-            } catch (...) {
-                for (const auto headMeshId:heads) if (headMeshId.value) renderer_.destroyMesh(headMeshId);
-                throw;
+        if (appearance && !raceDriver && lod==0u) prepareCareerHead(appearance->style);
+        const bool realHead=appearance && !raceDriver && lod==0u && careerHead_;
+        if (appearance && !raceDriver && !realHead) {
+            if (!careerAppearance_ || *careerAppearance_!=*appearance) {
+                for (auto& mesh:careerHeads_) {
+                    if (mesh.value) renderer_.destroyMesh(mesh);
+                    mesh={};
+                }
+                careerAppearance_=*appearance;
             }
-            for (const auto headMeshId:careerHeads_) if (headMeshId.value) renderer_.destroyMesh(headMeshId);
-            careerHeads_=heads;
-            careerAppearance_=*appearance;
+            if (!careerHeads_[lod].value) careerHeads_[lod]=renderer_.createMesh(headMesh(false,lod==0u,appearance));
         }
         submit(player && lod==0?torso_[fit.hips.x>0.f?1u:0u]:torsoFar_,jacket,torso,0);
-        const auto headShape=raceDriver?helmet_[lod]:appearance?careerHeads_[lod]:civilian_[player?lod:1u];
-        const auto width=appearance && appearance->woman && !raceDriver?.94f*stature:stature;
-        submit(headShape,face,objectBasis(head,yaw)*aroundX(.018f+look.brake*.053f)*
-            rf::compose({}, {},{width,stature,stature}),1);
+        const auto headBasis=objectBasis(head,yaw)*aroundX(.016f+brake*.047f);
+        if (realHead) {
+            const float scale=stature*careerHead_->seatScale();
+            unsigned part=18u;
+            for (const auto& item:careerHead_->parts())
+                submit(item.mesh,item.material,headBasis*rf::compose({}, {},{scale,scale,scale}),part++);
+        } else {
+            const auto headShape=raceDriver?helmet_[lod]:appearance?careerHeads_[lod]:civilian_[player?lod:1u];
+            const auto headWidth=appearance && appearance->woman && !raceDriver?.94f*stature:stature;
+            submit(headShape,face,headBasis*rf::compose({}, {},{headWidth,stature,stature}),1);
+        }
         if (player && lod==0) {
             gfx::Material skin=face;
             skin.albedo=skinColor;
             skin.roughness=.73f;
-            submit(neck_,skin,limbBasis(collar,head+V3{0,-.076f,-.028f}*stature,.082f*stature,.081f*stature),8);
+            submit(neck_,skin,limbBasis(collar,head+V3{0,realHead?-.10f:-.076f,-.028f}*stature,
+                .082f*stature,.081f*stature),8);
         }
     }
 
-    if (player && lod==0) {
+    if (near) {
         auto trousers=jacket;
         trousers.albedo={.095f,.113f,.127f,1};
         auto shoe=trousers;
         shoe.albedo={.047f,.051f,.058f,1};
         // The pelvis shell reaches the measured cushion, closing the gap
         // between the torso and thighs while the knee joints stay uncompressed.
-        const float hipWidth=rf::mix(.276f,.307f,smooth((stature-.74f)/.32f));
-        submit(limb_,trousers,rf::compose(fit.hips+V3{0,0,.009f},{},{hipWidth,.172f,.249f}),15u);
+        const float hipWidth=.301f*width;
+        submit(limb_,trousers,rf::compose(fit.hips+V3{0,0,.009f},{},{hipWidth,.162f*stature,.249f*stature}),15u);
         for (unsigned side=0;side<fit.heels.size();++side) {
             const float sign=side==0?-1.f:1.f;
-            const auto hip=fit.hips+V3{sign*.082f,0,.009f};
+            const auto hip=fit.hips+V3{sign*.082f*width,0,.009f};
             const auto heel=fit.heels[side];
-            const float legroom=smooth((heel.z-hip.z-.54f)/.32f);
-            const auto knee=rf::mix(hip,heel,.49f)+V3{sign*.013f,rf::mix(.247f,.174f,legroom)*stature,0};
+            const float legroom=smooth((heel.z-hip.z-.44f)/.38f);
+            const auto knee=rf::mix(hip,heel,.55f)+V3{sign*.015f,rf::mix(.222f,.152f,legroom)*stature,0};
             const unsigned id=9u+side*3u;
-            submit(limb_,trousers,limbBasis(hip,rf::mix(hip,knee,1.10f),.148f,.145f),id);
-            submit(limb_,trousers,limbBasis(rf::mix(knee,hip,.13f),heel+V3{0,.028f,.018f},.098f,.104f),id+1u);
-            const float brakePitch=side==0?.060f*look.brake:0.f;
-            submit(limb_,shoe,limbBasis(heel-V3{0,.012f,.026f},heel+V3{0,.039f+brakePitch,.182f},.087f,.076f),id+2u);
+            submit(limb_,trousers,limbBasis(hip,rf::mix(hip,knee,1.09f),.148f*width,.145f*stature),id);
+            submit(limb_,trousers,limbBasis(rf::mix(knee,hip,.13f),heel+V3{0,.028f,.018f},.098f*width,.104f*stature),id+1u);
+            const float brakePitch=driver && side==0?.052f*brake:0.f;
+            submit(limb_,shoe,limbBasis(heel-V3{0,.012f,.026f},heel+V3{0,.028f+brakePitch,.16f}*stature,
+                .087f*width,.076f*stature),id+2u);
         }
     }
 
-    const auto& wheel=fit.rim;
-    if ((!cockpit && lod!=0) || !wheel) return;
+    if (!near) return;
+    const auto& wheel=cabin.rim;
     gfx::Material hands=face;
     hands.albedo=raceDriver?Color{.22f,.24f,.27f,1}:skinColor;
     hands.roughness=.76f;
+    if (!driver || !wheel) {
+        for (const float side:{-1.f,1.f}) {
+            const auto shoulder=rf::transformPoint(torso,{side*.143f,-.062f,.005f});
+            const auto elbow=fit.hips+V3{side*.185f,.145f,.030f}*stature;
+            const auto wrist=fit.hips+V3{side*.100f,.125f,.207f}*stature;
+            const unsigned part=side<0.f?2u:5u;
+            submit(limb_,jacket,limbBasis(shoulder,elbow,.088f*width,.088f*stature),part);
+            submit(limb_,jacket,limbBasis(elbow,wrist,.069f*width,.064f*stature),part+1u);
+            submit(limb_,hands,limbBasis(wrist,wrist+V3{0,-.026f,.066f}*stature,
+                .061f*width,.047f*stature),part+2u);
+        }
+        return;
+    }
     // At full lock the driver lets the rim slide rather than crossing both arms.
     const float halfTurn=std::clamp(VehicleArt::steeringWheelAngle(look.steering),-1.10f,1.10f)*.5f;
     const auto grips=wheel->chassis*rf::compose({}, {0,0,std::sin(halfTurn),std::cos(halfTurn)});

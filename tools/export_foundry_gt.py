@@ -22,11 +22,14 @@ from export_vehicle import apply_tread_uv, planar_uv
 from fleet_mesh import Part, save_parts
 
 
-# The studio model uses X-right, negative Y forward and Z-up from the ground.
-# Runtime rigid parts use X-right, Y-up from the chassis and positive Z forward.
+# The studio model faces -Y with Z up from the ground.
+# Runtime rigid parts face +Z with Y up from the chassis. +X is driver's left.
 RIDE = .474
 STATION = -.067014575
 AXIS = Matrix(((1., 0., 0., 0.), (0., 0., 1., -RIDE), (0., -1., 0., STATION), (0., 0., 0., 1.)))
+STEERING_X = .379080
+COCKPIT_CONTROLS = ("steering ", "shift paddle", "wheel boss", "digital dash",
+                    "dash shift led", "carbon instrument hood", "foundry telemetry", "footwell pedal")
 SHELL = "Continuous coachwork · bonnet, quarters and flanks"
 SIDE_SUFFIX = {"Left": "neg", "Right": "pos"}
 LOD = {
@@ -50,6 +53,17 @@ def position(points):
 
 def coordinate(point):
     return AXIS @ Vector(point)
+
+
+def steering_pivot():
+    return list(coordinate((STEERING_X, -.528, .679968)))
+
+
+def position_cockpit_control(name, triangles):
+    # Move the studio model's right-hand controls together into the left seat.
+    # A translation keeps the molded pieces, paddles and display text oriented.
+    if name.lower().startswith(COCKPIT_CONTROLS):
+        triangles[:, :, 0] += 2. * STEERING_X
 
 
 def object_triangles(obj, graph):
@@ -496,6 +510,8 @@ def export(path):
             triangles,slots,vertices=object_triangles(obj,deps)
             if not len(triangles):
                 continue
+            if division == '05':
+                position_cockpit_control(obj.name, triangles)
             regions=shell_regions(obj,triangles,vertices) if obj.name==SHELL else None
             for slot in np.unique(slots):
                 selected=slots==slot
@@ -517,7 +533,7 @@ def export(path):
                     buckets[budget,group,finish].append(faces)
 
     lamps,locators=fit_optics(buckets,material_id)
-    pivots={'steering':list(coordinate((-.379080,-.528,.679968)))}
+    pivots={'steering':steering_pivot()}
     for axle,station in enumerate((-1.375,1.295)):
         for side in range(2):
             name=f'{"Left" if side==0 else "Right"} {"front" if axle==0 else "rear"} · rolling assembly'

@@ -182,7 +182,7 @@ Impact Vehicle::collide(const jsd::BodyState& before,V3 point,V3 inwardNormal,fl
     const auto beforeParts=damage.missingParts();
     damage.hoodLost|=hood;
     damage.wingLost|=wing;
-    const uint32_t integrated=integratedPanels[unsigned(model)];
+    const uint32_t integrated=integratedPanels[unsigned(vehicleCalibrationFamily(model))];
     const auto breakPart=[&](CrashPart panel) { damage.detached|=crashPart(panel)&~integrated; };
     if (front && !vertical && failure>.56f) {
         breakPart(CrashPart::FrontBumper);
