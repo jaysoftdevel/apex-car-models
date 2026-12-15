@@ -177,6 +177,7 @@ constexpr std::array trafficBodies{
     TrafficBody{"Gritline Roadster","ROADSTER","gritline-roadster",4.049f,1.258f,2.427f,1005.f,.592f,.75f},
     TrafficBody{"Gritline Van","CARGO VAN","gritline-van",4.488f,1.581f,2.682f,1325.f,.573f,.91f},
     TrafficBody{"Gritline Pickup","PICKUP","gritline-pickup",4.370f,1.323f,2.663f,1278.f,.587f,.80f},
+    TrafficBody{"Gritline Freight 65","BOX LORRY","gritline-lorry",6.65f,2.95f,3.78f,3690.f,.46f,3.31f},
 };
 constexpr auto firstTrafficVariant=unsigned(CarClass::GritlineCompact);
 static_assert(firstTrafficVariant+trafficBodies.size()==carModelCount);
@@ -202,6 +203,39 @@ constexpr auto trafficSpecs=[] {
         spec.dragArea=body.drag;
         spec.spring*=spec.mass/classicHatchback.mass;
         spec.brakeTorque*=spec.mass/classicHatchback.mass;
+        if (body.category=="BOX LORRY") {
+            spec.drivetrain="RWD / 4.8L TURBODIESEL / 6AT";
+            spec.description="A two-axle box lorry used for urban deliveries and airport freight.";
+            spec.width=2.24f;
+            spec.frontOverhang=spec.length*.5f-1.94f;
+            spec.ride=.90f;
+            spec.halfHeight=.66f;
+            spec.axleTrack={1.84f,1.77f};
+            spec.wheelRadii={.405f,.415f};
+            spec.treadWidths={.255f,.412f};
+            spec.frontDrive=0.f;
+            spec.torque=610.f;
+            spec.torqueRpm=1530.f;
+            spec.powerKw=151.f;
+            spec.powerRpm=2700.f;
+            spec.idle=680.f;
+            spec.redline=3250.f;
+            spec.turbo=true;
+            spec.finalDrive=4.88f;
+            spec.reverseRatio=5.91f;
+            spec.gears={5.91f,3.34f,1.96f,1.39f,1.f,.72f};
+            spec.gearCount=6;
+            spec.tank=115.f;
+            spec.grip=.89f;
+            spec.upgrades.rimDiameter={.445f,.445f};
+            spec.upgrades.brakeDiameter={.336f,.320f};
+            spec.upgrades.speedLimit=98.f/3.6f;
+            spec.aero.floorClearance=.36f;
+            spec.aero.surfaces[AeroBody].coefficient=-.026f;
+            spec.aero.surfaces[AeroFront].coefficient=.091f;
+            spec.aero.surfaces[AeroFloor].coefficient=.064f;
+            spec.aero.surfaces[AeroDiffuser].coefficient=.063f;
+        }
         result[i]=spec;
     }
     return result;

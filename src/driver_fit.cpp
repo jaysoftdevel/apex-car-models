@@ -15,6 +15,7 @@ struct SeatProfile { float station,recline; };
 constexpr std::array seats{
     std::pair{productionCar,SeatProfile{-.204f,.102f}},
     std::pair{careerStarterCar,SeatProfile{-.105f,.205f}},
+    std::pair{CarClass::GritlineLorry,SeatProfile{1.98f,.12f}},
     std::pair{CarClass::QuarryRs,SeatProfile{-.189f,.085f}},
     std::pair{CarClass::Ironwood57,SeatProfile{-.234f,.361f}},
     std::pair{CarClass::MeridianR6,SeatProfile{.047f,.343f}},
@@ -111,7 +112,9 @@ unsigned vehicleSeatCount(CarClass model) {
 
 DriverFit measureDriverFit(CarClass model,const jsd::SceneAsset& asset,const VehicleFitment& shell) {
     const auto& spec=carSpec(model);
-    const auto profile=std::ranges::find(seats,vehicleCalibrationFamily(model),&std::pair<CarClass,SeatProfile>::first);
+    auto profile=std::ranges::find(seats,model,&std::pair<CarClass,SeatProfile>::first);
+    if (profile==seats.end())
+        profile=std::ranges::find(seats,vehicleCalibrationFamily(model),&std::pair<CarClass,SeatProfile>::first);
     const auto front=profile==seats.end()?SeatProfile{-spec.length*.041f,.12f}:profile->second;
     const auto transforms=jsd::sampleAnimation(asset,-1,0.f);
     const auto frame=rf::compose({0,0,-spec.massCenter()});
@@ -146,10 +149,11 @@ DriverFit measureDriverFit(CarClass model,const jsd::SceneAsset& asset,const Veh
         const float station=anchors[index].station;
         const float heelStation=index<2u?std::clamp(hub.z+.25f,station+.53f,station+.86f):
             std::min(station+.54f,front.station-.30f);
-        cushions[index]=HeightSample{offsets[index],station,.15f};
+        const bool lorry=model==CarClass::GritlineLorry;
+        cushions[index]=HeightSample{offsets[index],station,lorry?.47f:.15f};
         for (unsigned side=0;side<2u;++side)
             heels[index][side]=HeightSample{offsets[index]+(side==0u?-heelWidth:heelWidth),
-                heelStation+(side==1u?.016f:0.f),-.056f};
+                heelStation+(side==1u?.016f:0.f),lorry?.22f:-.056f};
     }
     for (std::size_t i=0;i<asset.nodes.size();++i) {
         const auto& node=asset.nodes[i];
