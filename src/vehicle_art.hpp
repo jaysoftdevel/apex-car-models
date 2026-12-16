@@ -25,6 +25,8 @@ struct VehicleLook {
     unsigned indicators{};
     float headlampGain=1.f;
     float tailLampGain=1.f;
+    float frontLampFill{};
+    float rearLampFill{};
 };
 
 class VehicleArt {

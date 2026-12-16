@@ -270,16 +270,17 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         const auto lamp=headlightTint();
         const auto cover=vehicle_material::lampCoverResponse(look.wetness,look.dirt,lampOutput);
         const float circuit=look.damage?1.f-.61f*look.damage->engine:1.f;
+        const float frontPower=look.headlight+look.frontLampFill;
         float output=0.f;
         if (name=="Head projector") {
             material.roughness=.17f;
-            output=4.0f*look.headlight*cover.transmission;
+            output=4.0f*frontPower*cover.transmission;
         } else if (name=="Daytime ring") {
-            output=(.53f+.48f*look.headlight)*cover.transmission;
+            output=(.53f+.48f*frontPower)*cover.transmission;
         } else {
             // Transparent polycarbonate keeps a small reflected highlight.
             // Scatter belongs on the cover and the projector supplies the core.
-            output=(.049f+.30f*cover.surfaceHaze)*look.headlight;
+            output=(.049f+.30f*cover.surfaceHaze)*frontPower;
             material.roughness=std::clamp(material.roughness,.076f,.16f)+cover.surfaceHaze*.48f;
             material.probeReflectionsOnly=true;
             if (part.optics==OpticalSurface::HeadCover) {
@@ -292,7 +293,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         const float intensity=output*look.headlampGain*lampOutput*circuit;
         material.emissive={intensity*lamp.r,intensity*lamp.g,intensity*lamp.b,1};
     } else if (name=="Tail lens") {
-        const float intensity=(.21f*look.headlight*look.tailLampGain+1.40f*look.brake)*lampOutput;
+        const float intensity=(.21f*look.headlight*look.tailLampGain+look.rearLampFill+1.40f*look.brake)*lampOutput;
         material.emissive={intensity,intensity*.044f,intensity*.018f,1};
     } else if (name=="Stop lens") {
         const float intensity=1.96f*look.brake*lampOutput;
