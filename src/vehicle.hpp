@@ -7,7 +7,8 @@
 
 namespace relay {
 enum class CarClass { Boss302, GtrR35, ChallengerHellcat, AcuraNsx, Chiron300Plus, AudiTtRs, CorvetteC7, SupraA90, Nissan350z, ClassicHatchback, AudiRs7, HondaPrelude, ToyotaCorolla, HondaCivicFk8, PorscheCarrera2, NissanSkylineR34, TeslaModelSP100d, Nissan300zx, PorscheCaymanGt4, MercedesAmgGtR, SupraA80,
-    QuarryRs, Ironwood57, MeridianR6, VeloraGt, CipherGt, ArgentX10, VesperR, EmberlineS, CalderaR, FoundryGt, Count,
+    QuarryRs, Ironwood57, MeridianR6, VeloraGt, CipherGt, ArgentX10, VesperR, EmberlineS, CalderaR, FoundryGt,
+    AsterGts=51, Count,
     GritlineCompact, GritlineSedan, GritlineWagon, GritlineRoadster, GritlineVan, GritlinePickup, GritlineLorry, ModelCount };
 inline constexpr auto productionCar=CarClass::HondaPrelude;
 inline constexpr auto careerStarterCar=CarClass::ClassicHatchback;
@@ -15,11 +16,26 @@ inline constexpr auto careerStarterCar=CarClass::ClassicHatchback;
 inline constexpr unsigned carCount=unsigned(CarClass::Count);
 inline constexpr unsigned carModelCount=unsigned(CarClass::ModelCount);
 inline constexpr unsigned legacyCarCount=unsigned(CarClass::QuarryRs);
+// Slots 31 through 50 identify the retired 0.0.26 concept fleet in old saves.
+inline constexpr unsigned retiredConceptFirst=unsigned(CarClass::FoundryGt)+1u;
+inline constexpr unsigned retiredConceptEnd=unsigned(CarClass::AsterGts);
+inline constexpr unsigned retiredConceptSlots=retiredConceptEnd-retiredConceptFirst;
+inline constexpr unsigned factoryCarCount=carCount-retiredConceptSlots;
+constexpr bool retiredConcept(unsigned slot) {
+    return slot>=retiredConceptFirst && slot<retiredConceptEnd;
+}
+constexpr unsigned factoryCarIndex(CarClass model) {
+    const unsigned slot=unsigned(model);
+    return slot>=retiredConceptEnd?slot-retiredConceptSlots:slot;
+}
+constexpr CarClass factoryCarAt(unsigned index) {
+    return CarClass(index>=retiredConceptFirst?index+retiredConceptSlots:index);
+}
 inline constexpr std::array playableCars{productionCar,CarClass::QuarryRs,CarClass::Ironwood57,
     CarClass::MeridianR6,CarClass::VeloraGt,CarClass::CipherGt,CarClass::ArgentX10,
-    CarClass::VesperR,CarClass::EmberlineS,CarClass::CalderaR,CarClass::FoundryGt,careerStarterCar};
+    CarClass::VesperR,CarClass::EmberlineS,CarClass::CalderaR,CarClass::FoundryGt,careerStarterCar,CarClass::AsterGts};
 constexpr bool importedCar(CarClass model) {
-    return model>=CarClass::QuarryRs && model<CarClass::Count;
+    return model>=CarClass::QuarryRs && model<CarClass::Count && !retiredConcept(unsigned(model));
 }
 constexpr bool playableCar(CarClass model) { return model==productionCar || model==careerStarterCar || importedCar(model); }
 constexpr bool trafficVariant(CarClass model) {

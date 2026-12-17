@@ -7,8 +7,8 @@ from fleet_mesh import wheel_rig
 
 # Projection checks show missing backing in these authored parts. Openings
 # around spoilers and brake rotors remain outside the scope of the liners.
-TRAY_CARS = {"argent-x10", "meridian-r6"}
-WHEEL_CARS = {"argent-x10", "vesper-r"}
+TRAY_CARS = {"argent-x10", "meridian-r6", "aster-gts"}
+WHEEL_CARS = {"argent-x10", "vesper-r", "aster-gts"}
 HOOD_CARS = {"daybreak-20"}
 RADIATOR_CARS = {"meridian-r6"}
 

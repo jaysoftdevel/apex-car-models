@@ -38,6 +38,7 @@ ENGINES = (
     Engine("caldera-r",4,2.0,"inline",820,3300,7200,.0025,.52,True),
     # The mixer adds the belt-driven charger from live pressure and RPM.
     Engine("foundry-gt",8,6.2,"cross",900,4750,8250,.00228,.48),
+    Engine("aster-gts",6,3.2,"inline",790,3250,7800,.00188,.63,True),
 )
 
 BANKS = {"inline":(0,)*10,"cross":(0,1,1,0,1,0,0,1),"flat8":(0,1)*4,

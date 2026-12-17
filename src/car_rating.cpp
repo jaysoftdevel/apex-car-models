@@ -71,6 +71,22 @@ CareerCarRating careerCarRating(CarClass model,const Tune& tune,const BodyStyle&
     return {performance+cosmeticScore(style),std::min(limit,1u+performance/ratingPointsPerClass),stockClass,limit,performance};
 }
 
+const std::array<CarClass,playableCars.size()>& carsByPerformance() {
+    static const auto ordered=[] {
+        auto models=playableCars;
+        std::ranges::sort(models,[](CarClass a,CarClass b) {
+            const auto& first=carSpec(a);
+            const auto& second=carSpec(b);
+            const auto ratingA=stockScore(first),ratingB=stockScore(second);
+            if (ratingA!=ratingB) return ratingA<ratingB;
+            const float powerA=first.powerKw/first.mass,powerB=second.powerKw/second.mass;
+            return powerA==powerB?a<b:powerA<powerB;
+        });
+        return models;
+    }();
+    return ordered;
+}
+
 std::optional<Tune> tuneForRaceClass(CarClass model,const CareerCarRating& target) {
     const auto factory=careerCarRating(model);
     if (target.raceClass<factory.stockClass || target.raceClass>factory.classLimit) return {};

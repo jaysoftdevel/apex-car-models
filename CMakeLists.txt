@@ -3,6 +3,7 @@ add_library(relay-vehicles STATIC
     src/career_head_art.cpp
     src/driver_art.cpp
     src/driver_fit.cpp
+    src/front_seat_rails.cpp
     src/paint_finishes.cpp
     src/vehicle.cpp
     src/vehicle/aerodynamics.cpp

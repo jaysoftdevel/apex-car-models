@@ -434,12 +434,12 @@ CarSpec withMeasuredAerodynamics(CarSpec spec,std::string_view model) {
 }
 
 const CarSpec& carSpec(CarClass car) {
-    if (car==CarClass::Count) throw std::out_of_range("Invalid vehicle model");
+    if (car==CarClass::Count || retiredConcept(unsigned(car))) throw std::out_of_range("Invalid vehicle model");
     static const auto fleet=[] {
         std::array<CarSpec,carModelCount> result{};
         std::ranges::copy(cars,result.begin());
         for (unsigned i=0;i<importedCatalog.size();++i)
-            result[legacyCarCount+i]=importedCatalog[i].spec;
+            result[unsigned(factoryCarAt(legacyCarCount+i))]=importedCatalog[i].spec;
         std::ranges::copy(trafficSpecs,result.begin()+firstTrafficVariant);
         for (const auto model:playableCars) {
             auto& spec=result[unsigned(model)];
@@ -451,7 +451,7 @@ const CarSpec& carSpec(CarClass car) {
     }();
     return fleet.at(unsigned(car));
 }
-unsigned importedCarPrice(CarClass car) { return importedCatalog.at(unsigned(car)-legacyCarCount).price; }
+unsigned importedCarPrice(CarClass car) { return importedCatalog.at(factoryCarIndex(car)-legacyCarCount).price; }
 std::string_view vehicleAssetStem(CarClass car) {
     if (trafficVariant(car)) return trafficBodies.at(unsigned(car)-firstTrafficVariant).asset;
     return car==productionCar?std::string_view("daybreak-20"):carSpec(car).soundProfile;

@@ -107,6 +107,19 @@ inline constexpr std::array importedCatalog{
             {.52f,.31f,-.414f,.144f},{.532f,.91f,-.445f,1.008f}}},.108f,false},
          {{1.f,1.045f,1.091f,1.147f},.91f,{.492f,.492f},{.418f,.418f},100.f,.62f},
          "foundry-gt","FOUNDRY GT ENDURANCE"}, 468000u},
+    ImportedCatalogEntry{
+        {"Aster GTS","SPORT FASTBACK","RWD / 3.2L TURBO I6 / 7DCT",
+         "A 3.2-litre inline-six with a twin-scroll turbo and seven-speed dual-clutch gearbox.",
+         "Aster GTS fastback",
+         {.036f,.162f,.178f,1.f},1545.f,493.f,3250.f,319.f,6850.f,790.f,7800.f,
+         3.62f,3.42f,0.f,.522f,
+         4.77f,1.98f,1.38f,2.790f,.908797f,.304f,.517f,
+         {1.535f,1.535f},{.340f,.340f},{.270f,.275f},
+         45000.f,1.145f,3120.f,.639f,62.f,
+         {3.28f,2.20f,1.62f,1.24f,1.f,.82f,.69f},7,6,.092f,true,34.f,
+         {{{{2.10f,-.020f,.012f,.56f},{.46f,.40f,.417f,.138f},{1.92f,.124f,.020f,.120f},
+            {.42f,.29f,-.412f,.147f},{}}},.133f,false},
+         {{1.f,1.055f,1.130f,1.207f},.93f,{.521f,.521f},{.392f,.392f}},"aster-gts","ASTER GTS"}, 91900u},
 };
-static_assert(importedCatalog.size()+legacyCarCount==carCount);
+static_assert(importedCatalog.size()+legacyCarCount==factoryCarCount);
 } // namespace relay::vehicle_detail

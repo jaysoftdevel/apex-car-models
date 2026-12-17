@@ -1,4 +1,5 @@
 #include "driver_fit.hpp"
+#include "front_seat_rails.hpp"
 
 #include <jsd/assets.hpp>
 
@@ -26,6 +27,7 @@ constexpr std::array seats{
     std::pair{CarClass::EmberlineS,SeatProfile{-.156f,.094f}},
     std::pair{CarClass::CalderaR,SeatProfile{-.279f,.093f}},
     std::pair{CarClass::FoundryGt,SeatProfile{-.326f,.24f}},
+    std::pair{CarClass::AsterGts,SeatProfile{-.301f,.11f}},
 };
 
 // Rear cushion stations and lateral centres measured on the runtime LOD0 cabins.
@@ -36,6 +38,7 @@ constexpr std::array rearRows{
     std::pair{CarClass::Ironwood57,RearRow{-.99f,.34f,.23f}},
     std::pair{CarClass::VesperR,RearRow{-.84f,.30f,.19f}},
     std::pair{CarClass::EmberlineS,RearRow{-1.14f,.33f,.21f}},
+    std::pair{CarClass::AsterGts,RearRow{-1.32f,.34f,.22f}},
     std::pair{careerStarterCar,RearRow{-1.02f,.34f,.11f}},
     std::pair{CarClass::GritlineCompact,RearRow{-.91f,.33f,.11f}},
     std::pair{CarClass::GritlineSedan,RearRow{-1.17f,.34f,.11f}},
@@ -67,10 +70,16 @@ struct HeightSample {
     }
 };
 
-DriverFit::Rim measureRim(const jsd::MeshAsset& mesh,const Mat4& basis) {
+struct WheelPlane { Mat4 frame; V3 center; float rake,halfWidth,halfHeight; };
+
+Quat wheelTilt(float rake) {
+    return {std::sin(rake*.5f),0,0,std::cos(rake*.5f)};
+}
+
+WheelPlane measureRim(const jsd::MeshAsset& mesh) {
     VehicleFitment::Bounds bounds;
     for (const auto& vertex:mesh.vertices) bounds.add(vertex.p);
-    if (!bounds.valid) return {basis,Mat4::identity(),Mat4::identity(),.152f};
+    if (!bounds.valid) return {Mat4::identity(),{},0.f,.152f,.152f};
 
     // Measure the crown and foot of the ring so a wheel with baked-in rake
     // (such as Ironwood's) spins in its own plane and both hands stay on it.
@@ -87,16 +96,61 @@ DriverFit::Rim measureRim(const jsd::MeshAsset& mesh,const Mat4& basis) {
     };
     const auto vertical=crown(true)-crown(false);
     const float rake=std::atan2(vertical.z,vertical.y);
-    const Quat tilt{std::sin(rake*.5f),0,0,std::cos(rake*.5f)};
+    const auto tilt=wheelTilt(rake);
     const auto derake=rf::compose({}, {-tilt.x,0,0,tilt.w});
     VehicleFitment::Bounds planeBounds;
     for (const auto& vertex:mesh.vertices) planeBounds.add(rf::transformPoint(derake,vertex.p));
     const auto size=planeBounds.max-planeBounds.min;
     const auto center=(planeBounds.max+planeBounds.min)*.5f;
     const auto rotation=rf::compose({},tilt);
-    const auto plane=rf::compose(rf::transformPoint(rotation,center),tilt);
-    const float radius=std::clamp(.25f*(size.x+size.y)-.016f,.105f,.205f);
-    return {basis*plane,plane,rf::inverse(plane),radius};
+    const auto origin=rf::transformPoint(rotation,center);
+    return {rf::compose(origin,tilt),origin,rake,std::clamp(size.x*.5f-.016f,.105f,.205f),
+        std::clamp(size.y*.5f-.016f,.092f,.205f)};
+}
+
+DriverFit::Rim fitRim(CarClass model,jsd::SceneAsset& asset,const WheelPlane& measured,const Mat4& basis) {
+    // The top of the rim leans away from the driver. A lorry has a more
+    // reclined steering column, and the Foundry's quick release brings its
+    // rim further back along the column.
+    const float rake=model==CarClass::GritlineLorry?.53f:std::clamp(measured.rake,.21f,.54f);
+    const auto tilt=wheelTilt(rake);
+    auto center=measured.center;
+    const float extension=model==CarClass::FoundryGt?.113f:0.f;
+    center+=V3{0,extension*.19f,-extension};
+    const auto plane=rf::compose(center,tilt);
+    const auto adjustment=plane*rf::inverse(measured.frame);
+    const float shaftLength=.18f+extension;
+    const Quat shaftRotation=wheelTilt(rf::pi*.5f);
+    const auto shaft=plane*rf::compose({0,0,.020f+shaftLength*.5f},shaftRotation,{.063f,shaftLength,.063f});
+    const auto shaftNormals=plane*rf::compose({},shaftRotation);
+    const auto shaftMesh=rf::gfx::makeCylinder(12);
+    std::vector<bool> adjusted(asset.meshes.size());
+    for (const auto& node:asset.nodes) {
+        if (node.name.size()<5 || std::string_view(node.name).substr(4)!="/steering") continue;
+        for (const int index:node.meshes) {
+            const auto part=std::size_t(index);
+            if (adjusted[part]) continue;
+            adjusted[part]=true;
+            auto& mesh=asset.meshes[part];
+            for (auto& vertex:mesh.vertices) {
+                vertex.p=rf::transformPoint(adjustment,vertex.p);
+                vertex.n=rf::normalized(rf::transformVector(adjustment,vertex.n));
+            }
+            if (mesh.material<0 || asset.materials[std::size_t(mesh.material)].name!="Steering rim")
+                continue;
+            // The telescoping column joins the rotated hub to the dash even
+            // when the rim is brought closer to the seat.
+            const auto first=static_cast<unsigned>(mesh.vertices.size());
+            for (auto vertex:shaftMesh) {
+                vertex.p=rf::transformPoint(shaft,vertex.p);
+                vertex.n=rf::normalized(rf::transformVector(shaftNormals,vertex.n));
+                mesh.vertices.push_back(vertex);
+            }
+            if (!mesh.indices.empty())
+                for (auto v=first;v<mesh.vertices.size();++v) mesh.indices.push_back(v);
+        }
+    }
+    return {basis*plane,plane,rf::inverse(plane),measured.halfWidth,measured.halfHeight};
 }
 
 } // namespace
@@ -110,13 +164,14 @@ unsigned vehicleSeatCount(CarClass model) {
     return rearRow(model)?4u:2u;
 }
 
-DriverFit measureDriverFit(CarClass model,const jsd::SceneAsset& asset,const VehicleFitment& shell) {
+DriverFit alignCockpit(CarClass model,jsd::SceneAsset& asset,const VehicleFitment& shell) {
     const auto& spec=carSpec(model);
     auto profile=std::ranges::find(seats,model,&std::pair<CarClass,SeatProfile>::first);
     if (profile==seats.end())
         profile=std::ranges::find(seats,vehicleCalibrationFamily(model),&std::pair<CarClass,SeatProfile>::first);
-    const auto front=profile==seats.end()?SeatProfile{-spec.length*.041f,.12f}:profile->second;
+    auto front=profile==seats.end()?SeatProfile{-spec.length*.041f,.12f}:profile->second;
     const auto transforms=jsd::sampleAnimation(asset,-1,0.f);
+    front.station+=slideFrontSeats(model,asset,transforms);
     const auto frame=rf::compose({0,0,-spec.massCenter()});
     const auto materialName=[&](const jsd::MeshAsset& mesh)->std::string_view {
         return mesh.material<0?std::string_view{}:asset.materials[std::size_t(mesh.material)].name;
@@ -130,7 +185,9 @@ DriverFit measureDriverFit(CarClass model,const jsd::SceneAsset& asset,const Veh
         for (const int index:node.meshes) {
             const auto& mesh=asset.meshes[std::size_t(index)];
             if (materialName(mesh)=="Steering rim") {
-                fit.rim=measureRim(mesh,frame*transforms[i]);
+                const auto measured=measureRim(mesh);
+                fit.rim=fitRim(model,asset,measured,frame*transforms[i]);
+                hub=rf::transformPoint(transforms[i]*fit.rim->fromPlane,{});
                 break;
             }
         }

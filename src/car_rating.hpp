@@ -19,6 +19,9 @@ struct CareerCarRating {
 // Derived from the saved model, hardware and finishes. Driving settings, damage and fuel do not affect a rating.
 CareerCarRating careerCarRating(CarClass,const Tune& tune={},const BodyStyle& style={});
 
+// Browse the active roster from the lowest to the highest factory performance.
+const std::array<CarClass,playableCars.size()>& carsByPerformance();
+
 // Select compatible performance hardware as close as possible to the target score.
 std::optional<Tune> tuneForRaceClass(CarClass,const CareerCarRating& target);
 

@@ -118,8 +118,9 @@ constexpr auto engineVoicings=std::to_array<EngineVoicing>({
     {3.6f,1.01f,1.11f,1.20f,.086f,0u,.09f,ExhaustLayout::Flat},
     {2.0f,.96f,.90f,1.20f,.104f}, // Caldera R turbo inline-four
     {6.2f,1.11f,1.42f,1.02f,.094f,0u,.24f,ExhaustLayout::CrossPlane,.34f,.78f}, // Foundry GT supercharged V8
+    {3.2f,1.03f,1.12f,1.06f,.087f}, // Aster GTS turbo inline-six
 });
-static_assert(engineVoicings.size()==carCount);
+static_assert(engineVoicings.size()==factoryCarCount);
 
 float neutralExhaustCutoff(const EngineVoicing& engine) {
     const float cylinderVolume=engine.displacementLitres/float(std::max(1u,engine.firingOrder));
@@ -421,7 +422,7 @@ jsd::audio::PcmBuffer hornSound(bool longBlast) {
     return pcm;
 }
 
-jsd::audio::PcmBuffer playerHornSound(unsigned model) {
+jsd::audio::PcmBuffer playerHornSound(CarClass model) {
     struct Horn { unsigned low, high; float grit; };
     // Authored dual-tone sets in roster order. The even-frequency tones close
     // precisely at the half-second loop boundary, including their harmonics.
@@ -433,10 +434,10 @@ jsd::audio::PcmBuffer playerHornSound(unsigned model) {
         {472,600,.28f}, {406,518,.76f}, {438,534,.49f}, {374,466,.53f},
         {444,526,.80f}, {432,560,.66f}, {332,412,.87f}, {424,532,.71f},
         {462,576,.50f}, {402,520,.61f}, {448,568,.53f}, {392,506,.72f},
-        {418,540,.61f}, {458,588,.63f}, {356,474,.74f}
+        {418,540,.61f}, {458,588,.63f}, {356,474,.74f}, {398,506,.56f}
     };
-    static_assert(std::size(horns)==carCount);
-    const auto& horn=horns[model];
+    static_assert(std::size(horns)==factoryCarCount);
+    const auto& horn=horns[factoryCarIndex(model)];
     constexpr unsigned rate=24000;
     jsd::audio::PcmBuffer pcm{rate,std::vector<std::int16_t>(rate/2u)};
     for (unsigned i=0;i<pcm.samples.size();++i) {
@@ -542,7 +543,7 @@ EngineAudioProfile loadCarEngineAudioProfile(const std::filesystem::path& engine
         std::clog<<"Apex Relay audio "<<spec.soundProfile<<" unavailable ("<<error.what()<<")\n";
     }
     profile.w16=car==CarClass::Chiron300Plus && profile.layers.empty();
-    profile.voicing=engineVoicings.at(unsigned(car));
+    profile.voicing=engineVoicings.at(factoryCarIndex(car));
     profile.voicing.firingOrder=spec.electric?0u:unsigned(spec.cylinders);
     return profile;
 }
@@ -593,8 +594,11 @@ VehicleAudio::VehicleAudio(VehicleAudioAssets assets,VehicleAudioMode mode):asse
             auto& pcm=assets_.effects[unsigned(id)];
             if (pcm.samples.empty()) pcm=hornSound(id==VehicleEffect::HornLong);
         }
-        playerHorns_.reserve(carCount);
-        for (unsigned model=0;model<carCount;++model) playerHorns_.push_back(playerHornSound(model));
+        playerHorns_.resize(carCount);
+        for (unsigned index=0;index<factoryCarCount;++index) {
+            const auto model=factoryCarAt(index);
+            playerHorns_[unsigned(model)]=playerHornSound(model);
+        }
     }
     setSampleRate(rate_);
 }

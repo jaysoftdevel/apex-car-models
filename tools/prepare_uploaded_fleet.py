@@ -57,6 +57,24 @@ def material_class(config,obj,source):
     material=source.strip().lower()
     name=obj.strip().lower()
     text=material+" "+name
+    if config.id=="aster-gts":
+        if "transpearant" in material:
+            return "Window"
+        if "glass tailights" in material:
+            # The source reuses its lens material name at both ends.
+            return "Head lens" if name in {"plane.015","plane.033"} or name.startswith("circle") else "Tail lens"
+        if "automotive led" in material:
+            return "Daytime ring" if name in {"plane.033","circle.003"} else "Tail lens"
+        if name=="honeycomb" or name=="plane.037":
+            return "Grille inlet"
+        if name=="plane.083":
+            return "Mirror" if "chrome" in material else "Paint"
+        if "black" in material or "plastic" in material or material=="material.017":
+            return "Coated trim"
+        if "chrome" in material:
+            return "Satin alloy"
+        if "paint" in material:
+            return "Paint"
     if "interior" in text or "salon" in name:
         if "dash" in text: return "Soft dash"
         if "seat" in text: return "Black leather"
@@ -89,6 +107,31 @@ def material_class(config,obj,source):
     return "Coated trim"
 
 
+ASTER_PAINT_PANELS = {"Plane.035", "Plane.018", "Plane.002", "Plane.003"}
+
+
+def fair_aster_panels(objects):
+    for obj in objects:
+        if obj.name not in ASTER_PAINT_PANELS:
+            continue
+        edit=bmesh.new()
+        edit.from_mesh(obj.data)
+        bmesh.ops.remove_doubles(edit,verts=list(edit.verts),dist=.00015)
+        edit.normal_update()
+        crease=edit.edges.layers.float.get("crease_edge") or edit.edges.layers.float.new("crease_edge")
+        for edge in edit.edges:
+            if not edge.is_manifold:
+                # The open edges mate with glazing, bumper trim and wheel wells.
+                edge[crease]=1.
+            elif edge.calc_face_angle(0.)>.94:
+                edge[crease]=.36
+        edit.to_mesh(obj.data)
+        edit.free()
+        obj.data.update()
+        surface=obj.modifiers.new("Paint panel curvature","SUBSURF")
+        surface.levels=2
+
+
 def normalized_objects(config):
     objects=[o for o in bpy.data.objects if o.type in ("MESH","CURVE","SURFACE") and
              not o.hide_render and not matches(o.name,config.omit) and
@@ -106,6 +149,8 @@ def normalized_objects(config):
             if modifier.type=="SUBSURF":
                 # Keep the source bevelled panels and avoid evaluating multi-million-face display meshes.
                 modifier.levels=min(1 if len(obj.data.polygons)>900 or config.id=="cipher-gt" else 2,modifier.levels)
+    if config.id=="aster-gts":
+        fair_aster_panels(objects)
     bpy.context.view_layer.update()
     graph=bpy.context.evaluated_depsgraph_get()
     rotation=np.asarray(Matrix.Rotation(config.turn,3,"Z"),dtype=np.float32)
@@ -278,7 +323,16 @@ def classify(config,obj,stations):
             part="headlamp" if front else "taillamp"
             finish="Head lens" if front else "Tail glass"
         elif finish=="Window":
-            if "windshield" in lower or lower=="windsheild" or "glass_1" in lower or m.startswith("WindShield"):
+            if config.id=="aster-gts":
+                if name=="Plane.022" or y>length*.255 and abs(nx)<.64:
+                    part="window_rear"
+                elif abs(nx)>.60:
+                    part="side_glass"
+                elif z>height*.92 and abs(nz)>.87:
+                    part="window_roof"
+                else:
+                    part="windshield"
+            elif "windshield" in lower or lower=="windsheild" or "glass_1" in lower or m.startswith("WindShield"):
                 part="windshield"
             elif "door" in lower or m.startswith("Windows") and abs(nx)>.47 or abs(nx)>.53:
                 part="side_glass"
@@ -295,7 +349,7 @@ def classify(config,obj,stations):
             part="taillamp"
         elif "wing" in lower or "spoiler" in lower or name=="Plane.014" and config.id=="velora-gt":
             part="wing"
-        elif "mirro" in lower or "mirrio" in lower:
+        elif "mirro" in lower or "mirrio" in lower or (config.id=="aster-gts" and name=="Plane.083"):
             part="mirror"
         elif "exhaust" in lower or "truba" in lower:
             part="exhaust"
@@ -385,6 +439,7 @@ def fit_lamps(config,parts):
         "vesper-r":(.387,.493,.385,.555,.178),
         "emberline-s":(.396,.428,.369,.538,.150),
         "caldera-r":(.387,.499,.349,.613,.177),
+        "aster-gts":(.354,.454,.354,.609,.147),
     }
     fx,fz,rx,rz,wide=form[config.id]
     for s,side in ((-1,"neg"),(1,"pos")):
@@ -397,21 +452,22 @@ def fit_lamps(config,parts):
             if config.id=="ironwood-57" and front:
                 size=.128
                 low=.086
-            thin_light(kit,bvh,shape,"Coated trim",x,z,size*1.07,low*1.45,front,length,.006,
-                       .035*s if config.id!="ironwood-57" else 0.)
-            thin_light(kit,bvh,shape,"Head reflector" if front else "Tail lens",x,z,size*.84,low,front,length,.012,
-                       .035*s if config.id!="ironwood-57" else 0.)
-            if front:
-                thin_light(kit,bvh,shape,"Daytime ring",x,z-.023,size*.87,.009,front,length,.015,.035*s)
-            else:
-                thin_light(kit,bvh,shape,"Reverse lens",x-s*size*.132,z-.026,size*.24,.016,front,length,.014)
+            if config.id!="aster-gts":
+                thin_light(kit,bvh,shape,"Coated trim",x,z,size*1.07,low*1.45,front,length,.006,
+                           .035*s if config.id!="ironwood-57" else 0.)
+                thin_light(kit,bvh,shape,"Head reflector" if front else "Tail lens",x,z,size*.84,low,front,length,.012,
+                           .035*s if config.id!="ironwood-57" else 0.)
+                if front:
+                    thin_light(kit,bvh,shape,"Daytime ring",x,z-.023,size*.87,.009,front,length,.015,.035*s)
+                else:
+                    thin_light(kit,bvh,shape,"Reverse lens",x-s*size*.132,z-.026,size*.24,.016,front,length,.014)
             center=s*min(width*.425,abs(x)+size*.28)
             dest=("signal_front_" if front else "signal_rear_")+side
             thin_light(kit,bvh,dest,"Indicator lens",center,z+(.028 if front else -.041),size*.31,.018,
                        front,length,.017,.05*s)
     # A true intake finder at the centre of the nose supplies the existing fitment routine.
     intake_width=.26 if config.id=="emberline-s" else .432
-    for i in range(6):
+    for i in range(0 if config.id=="aster-gts" else 6):
         z=height*.223+i*.0145
         thin_light(kit,bvh,"bumper_front","Grille inlet",0.,z,width*intake_width-i*.014,.010,
                    True,length,.016)
@@ -473,10 +529,25 @@ def decimate(obj,ratio):
     bpy.ops.object.modifier_apply(modifier=op.name)
 
 
+def remove_source_badges(parts):
+    for obj in parts:
+        slots={i for i,material in enumerate(obj.data.materials) if material and material.name.startswith("logo.")}
+        if not slots:
+            continue
+        edit=bmesh.new()
+        edit.from_mesh(obj.data)
+        bmesh.ops.delete(edit,geom=[face for face in edit.faces if face.material_index in slots],context="FACES")
+        edit.to_mesh(obj.data)
+        edit.free()
+        obj.data.update()
+
+
 def prepare(config):
     parts,stations=normalized_objects(config)
     if config.id=="cipher-gt":
         cut_embedded_wheels(parts[0],config,stations)
+    if config.id=="aster-gts":
+        remove_source_badges(parts)
     make_finishes({
         "Paint":(config.color,.237,config.metal),
         "Pearl stripe":((.72,.74,.72),.31,.27),
@@ -498,6 +569,9 @@ def prepare(config):
         for group,coords in result.items():
             cockpit[group].extend(coords)
         count=len(obj.data.polygons)
+        if config.id=="aster-gts" and obj.name in ASTER_PAINT_PANELS:
+            # Keep the additional curvature on the large close-up panels.
+            target=max(target,10500 if obj.name==config.anchor else 3200)
         ratio=min(1.,max(240.,target)/max(1,count))
         if config.id=="quarry-rs":
             edge=obj.modifiers.new("Factory panel edge","BEVEL")
@@ -522,7 +596,11 @@ def prepare(config):
     length,width,height=config.size
     front=float(np.quantile([-v[1] for v in windows],.75)) if windows else length*.19
     rear=float(np.quantile([-v[1] for v in rear],.26)) if rear else -length*.21
-    if front-rear<1.42:
+    if config.id=="aster-gts":
+        # Use the cowl and rear seat bulkhead, rather than side and roof
+        # faces that share the source's glazing material.
+        front,rear=.78,-1.52
+    elif front-rear<1.42:
         front,rear=max(front,length*.18),min(rear,-length*.19)
     if config.cabin!="authored" or config.id=="meridian-r6":
         add_cockpit(config,(front,rear),augment=config.cabin=="authored")

@@ -19,7 +19,7 @@ struct DriverFit : SeatFit {
     struct Rim {
         Mat4 chassis;
         Mat4 fromPlane, toPlane;
-        float radius;
+        float halfWidth,halfHeight;
     };
     std::optional<Rim> rim;
     std::array<SeatFit,maximumVehicleSeats-1u> passengers{};
@@ -27,6 +27,7 @@ struct DriverFit : SeatFit {
 };
 
 unsigned vehicleSeatCount(CarClass);
-DriverFit measureDriverFit(CarClass,const jsd::SceneAsset&,const VehicleFitment&);
+// Fit the authored wheel and seat meshes before uploading any vehicle LODs.
+DriverFit alignCockpit(CarClass,jsd::SceneAsset&,const VehicleFitment&);
 
 } // namespace relay

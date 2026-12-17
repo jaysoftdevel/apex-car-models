@@ -30,6 +30,13 @@ Color blend(Color a,Color b,float t) {
     return {rf::mix(a.r,b.r,t),rf::mix(a.g,b.g,t),rf::mix(a.b,b.b,t),1.f};
 }
 
+constexpr std::array civilianLooks{
+    DriverAppearance{{.82f,.62f,.48f,1},{.12f,.079f,.049f,1},{},{},0u,false},
+    DriverAppearance{{.67f,.46f,.33f,1},{.036f,.027f,.023f,1},{},{},1u,true},
+    DriverAppearance{{.47f,.30f,.22f,1},{.043f,.033f,.028f,1},{},{},3u,false},
+    DriverAppearance{{.72f,.55f,.42f,1},{.32f,.22f,.13f,1},{},{},5u,true}
+};
+
 Color complexion(Color color,const DriverAppearance* appearance) {
     if (!appearance) return color;
     const auto skin=appearance->skin;
@@ -80,7 +87,10 @@ void eyes(MeshBuilder& mesh,const DriverAppearance* appearance) {
             const float x=side*.035f+.015f*across;
             const float y=.014f+.002f*side*across+.0061f*height*arc;
             const float iris=std::hypot(across*.015f,y-.014f);
-            Color color=blend({.59f,.61f,.60f,1},{.20f,.22f,.17f,1},1.f-smooth((iris-.0042f)/.0011f));
+            constexpr std::array irises{Color{.22f,.18f,.12f,1},Color{.18f,.20f,.17f,1},Color{.15f,.12f,.10f,1},
+                Color{.18f,.24f,.27f,1}};
+            const auto eyeColor=irises[(appearance?appearance->style:0u)%irises.size()];
+            Color color=blend({.59f,.61f,.60f,1},eyeColor,1.f-smooth((iris-.0042f)/.0011f));
             color=blend(color,{.055f,.055f,.044f,1},1.f-smooth((iris-.0019f)/.0007f));
             const float lid=smooth((std::abs(height)-.75f)/.25f);
             const auto eyelid=appearance?complexion(height>0.f?Color{.52f,.39f,.32f,1}:Color{.85f,.74f,.66f,1},
@@ -191,11 +201,16 @@ Mesh torsoMesh(float beltedShoulder,bool detailed) {
         const float x=n.x*width;
         vertex.p={x,y,n.z*.103f+.0035f*std::sin(55.f*y+8.f*x)*smooth(n.z)};
         const float seam=.045f*std::exp(-std::pow((y+.087f)/.009f,2.f));
-        const float cloth=.91f+.08f*std::sin(42.f*y+18.f*x)*smooth(n.z)+seam;
+        const float facing=smooth((n.z-.25f)/.55f);
+        const float folds=.045f*std::sin(36.f*y+9.f*x+2.7f*std::abs(n.x))*facing;
+        const float collarLine=.105f*bump(x,y+.008f,.107f,.016f)*facing;
+        const float cloth=.94f+folds+seam-collarLine;
         const float belt=detailed?(1.f-smooth((std::abs(x-beltedShoulder*(y+.188f)*.74f)-.018f)/.008f))*
             smooth((n.z-.40f)/.29f):0.f;
-        vertex.c=blend(colored({},cloth),{.28f,.29f,.30f,1},belt);
+        const float stitching=detailed?.025f*bump(std::abs(x)-.152f,y+.080f,.018f,.094f)*facing:0.f;
+        vertex.c=blend(colored({},cloth+stitching),{.28f,.29f,.30f,1},belt);
         vertex.n=rf::normalized({n.x/width,n.y/.206f,n.z/.103f});
+        vertex.p+=vertex.n*(.0028f*belt);
     }
     MeshBuilder mesh;
     mesh.vertices=std::move(fabric);
@@ -236,17 +251,28 @@ Mat4 aroundX(float angle) {
     return rf::compose({}, {std::sin(angle*.5f),0,0,std::cos(angle*.5f)});
 }
 
-V3 seatedElbow(V3 shoulder,V3 wrist,float side,float stature) {
-    const auto arm=wrist-shoulder;
-    const float reach=std::max(.03f,rf::length(arm));
-    const auto direction=arm/reach;
-    const float armSize=rf::mix(.90f,1.f,smooth((stature-.74f)/.32f));
-    const float upper=std::max(.307f*armSize,reach*.515f+.014f);
-    const float fore=std::max(.291f*armSize,reach*.485f+.014f);
-    const float midpoint=(upper*upper-fore*fore+reach*reach)/(2.f*reach);
-    const float bend=std::sqrt(std::max(0.f,upper*upper-midpoint*midpoint));
-    const auto down=rf::normalized(rf::projectOnPlane({side*.32f,-1.f,-.29f},direction));
-    return shoulder+direction*midpoint+down*bend;
+struct SeatedArm { V3 elbow,wrist; };
+
+struct ArmLengths {
+    float upper,fore;
+    float reach() const { return upper+fore-.017f; }
+};
+
+ArmLengths armLengths(float stature) {
+    const float size=std::clamp(stature,.92f,1.035f);
+    return {.286f*size,.257f*size};
+}
+
+SeatedArm seatedArm(V3 shoulder,V3 target,float side,ArmLengths length) {
+    const auto offset=target-shoulder;
+    const float distance=rf::length(offset);
+    const auto direction=distance>.001f?offset/distance:V3{0,-1,0};
+    const float reach=std::clamp(distance,.091f,length.reach());
+    const float midpoint=(length.upper*length.upper-length.fore*length.fore+reach*reach)/(2.f*reach);
+    const float bend=std::sqrt(std::max(0.f,length.upper*length.upper-midpoint*midpoint));
+    auto bendPlane=rf::projectOnPlane({side*.43f,-1.f,-.29f},direction);
+    if (rf::length(bendPlane)<.05f) bendPlane=rf::projectOnPlane({side,0,0},direction);
+    return {shoulder+direction*midpoint+rf::normalized(bendPlane)*bend,shoulder+direction*reach};
 }
 }
 
@@ -264,7 +290,8 @@ DriverArt::DriverArt(gfx::Renderer& renderer) : renderer_(renderer) {
         const float side=i?1.f:-1.f;
         torso_[i]=renderer_.createMesh(torsoMesh(side,true));
         hand_[i]=renderer_.createMesh(grippingHand(side));
-        civilian_[i]=renderer_.createMesh(headMesh(false,i==0));
+        for (unsigned style=0;style<civilian_.size();++style)
+            civilian_[style][i]=renderer_.createMesh(headMesh(false,i==0u,&civilianLooks[style]));
         helmet_[i]=renderer_.createMesh(headMesh(true,i==0));
     }
 }
@@ -273,8 +300,10 @@ DriverArt::~DriverArt() {
     renderer_.destroyMesh(limb_);
     renderer_.destroyMesh(neck_);
     renderer_.destroyMesh(torsoFar_);
-    for (const auto& pair:{torso_,hand_,civilian_,helmet_,careerHeads_})
+    for (const auto& pair:{torso_,hand_,helmet_,careerHeads_})
         for (const auto mesh:pair) if (mesh.value) renderer_.destroyMesh(mesh);
+    for (const auto& style:civilian_)
+        for (const auto mesh:style) renderer_.destroyMesh(mesh);
 }
 
 void DriverArt::prepareCareerHead(unsigned character) {
@@ -293,33 +322,33 @@ void DriverArt::draw(const VehicleArt& car,const Mat4& pose,const VehicleLook& l
                      unsigned occupiedSeats) {
     if (!look.drawInCamera) return;
     constexpr std::array nearRange{9.f,15.f,24.f,34.f};
+    constexpr std::array faceRange{3.8f,6.f,9.f,12.f};
     detail=std::min(detail,3u);
     const auto& cabin=car.driverFit();
     const bool near=distance<nearRange[detail] || view==DriverView::Cockpit;
-    drawSeat(cabin,pose,look,carId,time,0u,near,raceDriver,view,appearance);
+    drawSeat(cabin,pose,look,carId,time,0u,near,distance<faceRange[detail] || (near && view!=DriverView::Exterior),
+        raceDriver,view,appearance);
     if (raceDriver || occupiedSeats==1u) return;
     for (unsigned seat=1;seat<cabin.seats;++seat)
         if (occupiedSeats&(1u<<seat))
-            drawSeat(cabin,pose,look,carId,time,seat,near,false,DriverView::Exterior,nullptr);
+            drawSeat(cabin,pose,look,carId,time,seat,near,distance<faceRange[detail],false,DriverView::Exterior,nullptr);
 }
 
 void DriverArt::drawSeat(const DriverFit& cabin,const Mat4& pose,const VehicleLook& look,uint64_t carId,
-                         float time,unsigned seat,bool near,bool raceDriver,DriverView view,
+                         float time,unsigned seat,bool near,bool headDetail,bool raceDriver,DriverView view,
                          const DriverAppearance* appearance) {
     const bool driver=seat==0u;
     const auto& fit=driver?static_cast<const SeatFit&>(cabin):cabin.passengers[seat-1u];
     constexpr std::array clothing{
         Color{.32f,.43f,.57f,1},Color{.50f,.47f,.40f,1},Color{.48f,.31f,.29f,1},Color{.36f,.42f,.34f,1}};
-    constexpr std::array complexions{
-        Color{.82f,.62f,.48f,1},Color{.67f,.46f,.33f,1},Color{.47f,.30f,.22f,1},Color{.72f,.55f,.42f,1}};
     constexpr std::array helmetPaint{
         Color{.99f,.94f,.87f,1},Color{.72f,.80f,.94f,1},Color{.97f,.61f,.41f,1},Color{.88f,.86f,.50f,1}};
     const unsigned style=(unsigned(carId>>8u)+seat*3u)%unsigned(clothing.size());
     const auto drawId=(carId | (1ull<<39))+seat*32u;
-    const auto skinColor=appearance?appearance->skin:complexions[style];
+    const auto skinColor=appearance?appearance->skin:civilianLooks[style].skin;
     const auto helmetColor=appearance?appearance->helmet:helmetPaint[style];
     gfx::Material jacket{appearance?appearance->jacket:clothing[style]};
-    gfx::Material face{raceDriver?helmetColor:appearance?Color{}:skinColor};
+    gfx::Material face{raceDriver?helmetColor:Color{}};
     jacket.castShadow=face.castShadow=false;
     jacket.castLocalShadow=face.castLocalShadow=false;
     jacket.surfaceWorld=face.surfaceWorld=false;
@@ -351,7 +380,7 @@ void DriverArt::drawSeat(const DriverFit& cabin,const Mat4& pose,const VehicleLo
     const float width=rf::mix(1.f,stature,driver?.42f:.68f);
     const auto torso=objectBasis(collar,yaw*.13f)*aroundX(fit.backAngle(brake))*
         rf::compose({}, {},{width,stature,rf::mix(1.f,stature,.52f)});
-    const unsigned lod=near?0u:1u;
+    const unsigned lod=headDetail?0u:1u;
     if (!cockpit) {
         if (appearance && !raceDriver && lod==0u) prepareCareerHead(appearance->style);
         const bool realHead=appearance && !raceDriver && lod==0u && careerHead_;
@@ -365,7 +394,7 @@ void DriverArt::drawSeat(const DriverFit& cabin,const Mat4& pose,const VehicleLo
             }
             if (!careerHeads_[lod].value) careerHeads_[lod]=renderer_.createMesh(headMesh(false,lod==0u,appearance));
         }
-        submit(player && lod==0?torso_[fit.hips.x>0.f?1u:0u]:torsoFar_,jacket,torso,0);
+        submit((player && near) || headDetail?torso_[fit.hips.x>0.f?1u:0u]:torsoFar_,jacket,torso,0);
         const auto headBasis=objectBasis(head,yaw)*aroundX(.016f+brake*.047f);
         if (realHead) {
             const float scale=stature*careerHead_->seatScale();
@@ -373,11 +402,12 @@ void DriverArt::drawSeat(const DriverFit& cabin,const Mat4& pose,const VehicleLo
             for (const auto& item:careerHead_->parts())
                 submit(item.mesh,item.material,headBasis*rf::compose({}, {},{scale,scale,scale}),part++);
         } else {
-            const auto headShape=raceDriver?helmet_[lod]:appearance?careerHeads_[lod]:civilian_[player?lod:1u];
-            const auto headWidth=appearance && appearance->woman && !raceDriver?.94f*stature:stature;
+            const auto headShape=raceDriver?helmet_[lod]:appearance?careerHeads_[lod]:civilian_[style][lod];
+            const bool woman=appearance?appearance->woman:civilianLooks[style].woman;
+            const auto headWidth=woman && !raceDriver?.94f*stature:stature;
             submit(headShape,face,headBasis*rf::compose({}, {},{headWidth,stature,stature}),1);
         }
-        if (player && lod==0) {
+        if (headDetail && !raceDriver) {
             gfx::Material skin=face;
             skin.albedo=skinColor;
             skin.roughness=.73f;
@@ -412,41 +442,69 @@ void DriverArt::drawSeat(const DriverFit& cabin,const Mat4& pose,const VehicleLo
 
     if (!near) return;
     const auto& wheel=cabin.rim;
+    const auto length=armLengths(stature);
     gfx::Material hands=face;
     hands.albedo=raceDriver?Color{.22f,.24f,.27f,1}:skinColor;
     hands.roughness=.76f;
     if (!driver || !wheel) {
         for (const float side:{-1.f,1.f}) {
             const auto shoulder=rf::transformPoint(torso,{side*.143f,-.062f,.005f});
-            const auto elbow=fit.hips+V3{side*.185f,.145f,.030f}*stature;
-            const auto wrist=fit.hips+V3{side*.100f,.125f,.207f}*stature;
+            const auto arm=seatedArm(shoulder,fit.hips+V3{side*.101f,.116f,.218f}*stature,side,length);
             const unsigned part=side<0.f?2u:5u;
-            submit(limb_,jacket,limbBasis(shoulder,elbow,.088f*width,.088f*stature),part);
-            submit(limb_,jacket,limbBasis(elbow,wrist,.069f*width,.064f*stature),part+1u);
-            submit(limb_,hands,limbBasis(wrist,wrist+V3{0,-.026f,.066f}*stature,
+            submit(limb_,jacket,limbBasis(shoulder,arm.elbow,.088f*width,.088f*stature),part);
+            submit(limb_,jacket,limbBasis(arm.elbow,arm.wrist,.069f*width,.064f*stature),part+1u);
+            submit(limb_,hands,limbBasis(arm.wrist,arm.wrist+V3{0,-.026f,.066f}*stature,
                 .061f*width,.047f*stature),part+2u);
         }
         return;
     }
     // At full lock the driver lets the rim slide rather than crossing both arms.
-    const float halfTurn=std::clamp(VehicleArt::steeringWheelAngle(look.steering),-1.10f,1.10f)*.5f;
-    const auto grips=wheel->chassis*rf::compose({}, {0,0,std::sin(halfTurn),std::cos(halfTurn)});
+    const float wheelAngle=VehicleArt::steeringWheelAngle(look.steering);
+    const float turnOnRim=std::clamp(wheelAngle,-.82f,.82f);
+    const auto wheelPose=wheel->chassis*rf::compose({}, {0,0,std::sin(wheelAngle*.5f),std::cos(wheelAngle*.5f)});
+    const auto contact=[&](float angle) {
+        return V3{wheel->halfWidth*std::sin(angle),wheel->halfHeight*std::cos(angle),0};
+    };
     for (const float side:{-1.f,1.f}) {
-        const float grip=side*(player?1.54f:1.12f);
-        const V3 radial{std::sin(grip),std::cos(grip),0};
-        const auto gripPoint=radial*wheel->radius;
-        const V3 wrist=rf::transformPoint(grips,gripPoint-radial*.028f+V3{0,0,-.038f});
-        const V3 shoulder=rf::transformPoint(torso,{side*.145f,-.066f,.004f});
-        const auto elbow=seatedElbow(shoulder,wrist,side,stature);
+        const auto shoulder=rf::transformPoint(torso,{side*.145f,-.066f,.004f});
+        const auto wristAt=[&](float angle) {
+            const auto point=contact(angle+wheelAngle);
+            return rf::transformPoint(wheelPose,point-rf::normalized(point)*.028f+V3{0,0,-.038f});
+        };
+        const float neutral=side*(player?1.53f:1.36f);
+        float grip=neutral-turnOnRim;
+        if (rf::distance(shoulder,wristAt(grip))>length.reach()) {
+            // Let the hand slip toward its neutral grip when a full turn
+            // would straighten the arm. It continues to follow the rim.
+            if (rf::distance(shoulder,wristAt(neutral))<=length.reach()) {
+                float reachable=neutral,far=grip;
+                for (unsigned attempt=0;attempt<5u;++attempt) {
+                    const float mid=(reachable+far)*.5f;
+                    if (rf::distance(shoulder,wristAt(mid))<=length.reach()) reachable=mid;
+                    else far=mid;
+                }
+                grip=reachable;
+            } else {
+                grip=neutral;
+            }
+        }
+        const auto gripPoint=contact(grip+wheelAngle);
+        const V3 target=wristAt(grip);
+        const auto arm=seatedArm(shoulder,target,side,length);
         const unsigned part=side<0.f?2u:5u;
-        if (!cockpit) submit(limb_,jacket,limbBasis(shoulder,rf::mix(shoulder,elbow,1.12f),.092f,.094f),part);
-        submit(limb_,jacket,limbBasis(rf::mix(elbow,shoulder,.12f),rf::mix(elbow,wrist,1.055f),.073f,.069f),part+1u);
+        if (!cockpit) submit(limb_,jacket,
+            limbBasis(shoulder,rf::mix(shoulder,arm.elbow,1.085f),.092f*width,.094f*stature),part);
+        submit(limb_,jacket,
+            limbBasis(rf::mix(arm.elbow,shoulder,.09f),rf::mix(arm.elbow,arm.wrist,1.035f),
+                .073f*width,.069f*stature),part+1u);
+        const auto handOffset=arm.wrist-target;
         if (player) {
-            const float angle=(rf::pi*.5f-grip)*.5f;
-            submit(hand_[side>0.f?1u:0u],hands,grips*rf::compose(gripPoint,{0,0,std::sin(angle),std::cos(angle)}),part+2u);
+            const float angle=(rf::pi*.5f-grip-wheelAngle)*.5f;
+            submit(hand_[side>0.f?1u:0u],hands,rf::compose(handOffset)*wheelPose*
+                rf::compose(gripPoint,{0,0,std::sin(angle),std::cos(angle)}),part+2u);
         } else {
-            const auto hand=rf::transformPoint(grips,gripPoint+V3{0,0,-.037f});
-            submit(limb_,hands,rf::compose(hand,{},V3{.064f,.078f,.057f}),part+2u);
+            const auto hand=handOffset+rf::transformPoint(wheelPose,gripPoint+V3{0,0,-.037f});
+            submit(limb_,hands,rf::compose(hand,{},V3{.064f*width,.078f*stature,.057f*stature}),part+2u);
         }
     }
 }

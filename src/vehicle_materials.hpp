@@ -106,4 +106,24 @@ inline void carbon(rf::gfx::Material& material,float wetness,float dirt) {
     }
 }
 
+inline void moldedTrim(rf::gfx::Material& material,bool grille,float wetness,float dirt) {
+    material.roughness=std::max(material.roughness,grille?.59f:.35f);
+    material.clearcoat=std::min(material.clearcoat,grille?.12f:.55f);
+    if (!material.normalTexture.value)
+        material.detail=grille?rf::gfx::MaterialDetail{145.f,.073f,.041f,.076f}:
+            rf::gfx::MaterialDetail{185.f,.063f,.038f,.082f};
+    material.wetness=wetness*(grille?.12f:.22f);
+    material.dust=dirt*(grille?.43f:.33f);
+}
+
+inline void upholstery(rf::gfx::Material& material,bool cloth) {
+    material.metallic=0.f;
+    material.roughness=std::max(material.roughness,cloth?.78f:.50f);
+    material.clearcoat=0.f;
+    material.indirectSpecular=cloth?.46f:.63f;
+    if (!material.normalTexture.value)
+        material.detail=cloth?rf::gfx::MaterialDetail{172.f,.096f,.056f,.10f}:
+            rf::gfx::MaterialDetail{191.f,.062f,.020f,.092f};
+}
+
 }

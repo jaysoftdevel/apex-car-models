@@ -66,6 +66,24 @@ SOURCES = (
                               "Roundcube*","The_Rim*","Rim*","Cube.004")),
 )
 
+ASTER_GTS = Source(
+    "aster-gts", "Aster GTS", "coupe+car.blend", (.036,.162,.178), -.03722393, "Plane.035",
+    -.75506127, 2.71702895, -.34162751, -.03270645,
+    (4.77,1.98,1.38), 2.79, (1.535,1.535), (.340,.340), (.270,.275), .517,
+    8, "touring", .12,
+    omit=("Text*", "Cube.008", "Circle.001", "Circle.006", "Plane.005", "Plane.023",
+          "Plane.038", "Plane.043", "Plane.055"),
+)
+
+UPLOAD_NAMES = {
+    "Sport car(1).blend": "Sport car.blend",
+    "Sport+car+-+gta+v(1).blend": "Sport+car+-+gta+v.blend",
+}
+
 
 def source_for(filename):
-    return next(source for source in SOURCES if source.filename == filename)
+    preferred = UPLOAD_NAMES.get(filename, filename)
+    for source in (*SOURCES, ASTER_GTS):
+        if source.filename == preferred:
+            return source
+    raise ValueError(f"No car extraction profile for {filename}")

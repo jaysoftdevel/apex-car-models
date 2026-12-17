@@ -108,9 +108,10 @@ constexpr std::array integratedPanels{
     skirts,               // Vesper R
     skirts,               // Emberline S
     uint32_t{0},           // Caldera R
-    uint32_t{0}            // Foundry GT Endurance
+    uint32_t{0},           // Foundry GT Endurance
+    skirts                // Aster GTS
 };
-static_assert(integratedPanels.size()==carCount);
+static_assert(integratedPanels.size()==factoryCarCount);
 
 PanelScar panelScar(const CarSpec& spec,const jsd::BodyState& state,V3 point,V3 normal,V3 sliding,float radius,
                     float depth,float abrasion,std::optional<V3> localContact={}) {
@@ -182,7 +183,7 @@ Impact Vehicle::collide(const jsd::BodyState& before,V3 point,V3 inwardNormal,fl
     const auto beforeParts=damage.missingParts();
     damage.hoodLost|=hood;
     damage.wingLost|=wing;
-    const uint32_t integrated=integratedPanels[unsigned(vehicleCalibrationFamily(model))];
+    const uint32_t integrated=integratedPanels[factoryCarIndex(vehicleCalibrationFamily(model))];
     const auto breakPart=[&](CrashPart panel) { damage.detached|=crashPart(panel)&~integrated; };
     if (front && !vertical && failure>.56f) {
         breakPart(CrashPart::FrontBumper);

@@ -108,7 +108,7 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car)
 
 VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asset)
     : renderer_(renderer),car_(car),fitment_(car,asset),
-      driver_(measureDriverFit(car,asset,fitment_)),
+      driver_(alignCockpit(car,asset,fitment_)),
       windshieldCorners_(scene_detail::frontGlassCorners(asset,carSpec(car).massCenter())),
       lamps_(readVehicleLamps(asset,carSpec(car).massCenter())),
       internals_(renderer,carSpec(car),asset),
@@ -230,12 +230,13 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         vehicle_material::paint(material,paint,response,look.wetness,look.dirt);
     } else if (name=="Tire") {
         vehicle_material::rubber(material,look.wetness,look.dirt);
-    } else if (name=="Vinyl" || name=="Textured trim") {
-        if (!material.normalTexture.value) material.detail={205.f,.11f,.07f,.13f};
-        material.wetness=look.wetness*.20f;
-        material.dust=look.dirt*.35f;
+    } else if (name=="Vinyl" || name=="Textured trim" || name=="Coated trim" || name.starts_with("Grille")) {
+        vehicle_material::moldedTrim(material,name.starts_with("Grille"),look.wetness,look.dirt);
     } else if (name.starts_with("Carbon")) {
         vehicle_material::carbon(material,look.wetness,look.dirt);
+    } else if (name=="Black leather" || name=="Seat cloth" || name=="Soft dash" ||
+               name=="Steering rim" || name=="Cabin carpet") {
+        vehicle_material::upholstery(material,name=="Seat cloth" || name=="Cabin carpet");
     } else if (name=="Window") {
         const bool front=part.optics==OpticalSurface::Windshield;
         const bool roof=part.optics==OpticalSurface::RoofGlass;
