@@ -31,8 +31,8 @@ private:
     void drawSeat(const DriverFit&,const Mat4&,const VehicleLook&,uint64_t objectId,float time,
                   unsigned seat,bool near,bool headDetail,bool raceDriver,DriverView,const DriverAppearance*);
     gfx::Renderer& renderer_;
-    gfx::MeshId limb_{},neck_{},torsoFar_{};
-    std::array<gfx::MeshId,2> torso_{},hand_{},helmet_{};
+    gfx::MeshId limb_{},neck_{},torsoNear_{},torsoFar_{};
+    std::array<gfx::MeshId,2> restraint_{},hand_{},helmet_{};
     std::array<std::array<gfx::MeshId,2>,4> civilian_{};
     std::array<gfx::MeshId,2> careerHeads_{};
     std::optional<DriverAppearance> careerAppearance_;

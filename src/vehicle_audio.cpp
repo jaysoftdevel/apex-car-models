@@ -2,6 +2,7 @@
 #include "vehicle.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <iostream>
 #include <jsd/asset_package.hpp>
@@ -622,6 +623,15 @@ void VehicleAudio::setSampleRate(unsigned rate) {
     releaseFrames_=unsigned(std::lround(double(rate)*.050));
     startFrames_=std::max(1u,unsigned(std::lround(double(rate)*.006)));
     ambienceCutoff_=jsd::audio::OnePole::coefficient(11200.f,rate);
+    constexpr std::array reflections{.019f,.031f,.050f,.074f};
+    for (unsigned i=0;i<reflections.size();++i)
+        acousticDelays_[i]=unsigned(std::lround(reflections[i]*float(rate)));
+    acousticHistory_.resize(std::bit_ceil(acousticDelays_.back()+1u));
+    acousticCursor_=acousticHistoryCount_=0u;
+    acousticLow_={};
+    acousticWet_=0.f;
+    acousticPole_=jsd::audio::OnePole::coefficient(3000.f,rate);
+    acousticBlend_=jsd::audio::smoothing(.080f,rate);
     for (unsigned i=0;i<ambient_.size();++i) ambient_[i].cursor=0.0;
 }
 
@@ -635,6 +645,7 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
     frame.generation=physics.generation;
     frame.running=true;
     frame.cabin=physics.cabin;
+    frame.enclosure=unit(physics.enclosure)*(physics.cabin?.40f:1.f);
     frame.rain=unit(physics.rain)*(physics.cabin?.032f:.054f);
     frame.wind=unit(physics.wind)*(physics.cabin?.039f:.088f);
     frame.volume=unit(physics.volume);
@@ -696,7 +707,9 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
         const float offThrottleGain=.38f+.13f*idle+.17f*overrun+.27f*idlePresence+.30f*engineBraking;
         const float drivingGain=rf::mix(offThrottleGain,1.08f,power)*(1.f-.12f*cut);
         const float gain=car.electric?ease(90.f,1000.f,target.rpm)*rf::mix(.14f+.31f*overrun,.66f,power):drivingGain;
-        const float amount=audibleRange*unit(car.engineGain)*(i?.51f:1.f)*gain*(cabin?.84f:1.f)*voicing.gain;
+        const float blocked=unit(car.occlusion);
+        const float transmission=1.f-.54f*blocked;
+        const float amount=audibleRange*unit(car.engineGain)*(i?.51f:1.f)*gain*(cabin?.84f:1.f)*voicing.gain*transmission;
         target.engine=spatial(cabin?rf::V3{}:relative,right,i?20.f:29.f,amount);
         const float exhaustSpeed=ease(idleRpm*1.35f,idleRpm+4300.f,target.rpm);
         const float closedExhaust=1550.f+930.f*exhaustSpeed+2400.f*overrun+650.f*engineBraking;
@@ -705,7 +718,7 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
         const float exhaustCutoff=neutralIdle>0.f?rf::mix(drivingCutoff,neutralExhaustCutoff(voicing),neutralIdle):
             drivingCutoff;
         const float cutoff=exhaustCutoff*(cabin?(car.electric?.73f:.55f):1.f)*(1.f-.24f*unit(car.damage));
-        const float distanceFilter=i?1.f-ease(21.f,145.f,distance)*.73f:1.f;
+        const float distanceFilter=(i?1.f-ease(21.f,145.f,distance)*.73f:1.f)*(1.f-.66f*blocked);
         target.filter=jsd::audio::OnePole::coefficient(cutoff*distanceFilter,rate_);
         if (profile && !profile->neutral.pcm.samples.empty()) {
             target.neutral=neutralIdle;
@@ -730,7 +743,7 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
             const float breath=ease(.10f,.92f,throttle)*ease(idleRpm*1.14f,idleRpm*3.25f,target.rpm);
             target.intakeAir=rf::mix(.17f,.80f,boost);
             target.induction=spatial(inductionRelative,right,14.f,detail*audibleRange*unit(car.engineGain)*
-                breath*(.35f+.65f*power)*(1.f-.65f*shift)*voicing.intake*(cabin?1.10f:1.f));
+                breath*(.35f+.65f*power)*(1.f-.65f*shift)*voicing.intake*(cabin?1.10f:1.f)*transmission);
         }
         const float capacity=rf::clamp(finite(car.superchargerCapacityBar),0.f,.65f);
         target.chargerInstalled=!car.electric && capacity>0.f;
@@ -741,7 +754,7 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
             const float falling=unit((previousCharge-charge)/std::max(.018f,dt*5.2f));
             control.bypass=std::max(control.bypass*pedalMemory,falling*ease(.20f,.85f,previousCharge));
             control.pressureBar=pressure;
-            const float chargerGain=detail*audibleRange*unit(car.engineGain);
+            const float chargerGain=detail*audibleRange*unit(car.engineGain)*transmission;
             const float drive=ease(idleRpm*1.04f,idleRpm+1700.f,target.rpm);
             const float whine=std::sqrt(charge)*ease(.035f,.25f,charge)*(.40f+.60f*drive)*(1.f-.48f*shift);
             // Keep the compressor behind the exhaust while preserving pressure changes and shift vents.
@@ -753,7 +766,7 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
         }
         if (!car.electric && detail>audible && profile && control.liftArmed) {
             const auto& release=profile->lift;
-            const float burst=lift*detail*unit(car.engineGain);
+            const float burst=lift*detail*unit(car.engineGain)*transmission;
             if (!release.pcm.samples.empty() && burst>.20f && target.rpm>idleRpm*1.75f &&
                 control.liftCooldown<=0.f) {
                 const float pitch=rf::clamp(target.rpm/release.baseRpm,.78f,1.32f);
@@ -767,10 +780,11 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
         if (roadDetail<audible && detail<audible) continue;
 
         const bool exteriorThroughGlass=car.ambientTraffic && physics.cabin;
-        const float glassGain=exteriorThroughGlass?.64f:1.f;
+        const float glassGain=(exteriorThroughGlass?.64f:1.f)*transmission;
         if (car.ambientTraffic) {
             const float cutoffHz=rf::mix(14500.f,3600.f,ease(8.f,trafficRoadAudioRange,distance));
-            target.roadCutoff=jsd::audio::OnePole::coefficient(cutoffHz*(exteriorThroughGlass?.38f:1.f),rate_);
+            target.roadCutoff=jsd::audio::OnePole::coefficient(
+                cutoffHz*(exteriorThroughGlass?.38f:1.f)*(1.f-.55f*blocked),rate_);
         }
 
         float roadSpeed=0.f;
@@ -808,7 +822,7 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
         target.roadPitch=.74f+.74f*ease(1.f,53.f,roadSpeed);
         if (car.ambientTraffic) target.roadPitch*=target.doppler;
         target.scrape=spatial(car.scrapePosition-physics.listener,right,16.f,
-            audibleRange*detail*.51f*ease(.55f,18.f,car.scrapeSpeed));
+            audibleRange*detail*.51f*ease(.55f,18.f,car.scrapeSpeed)*transmission);
     }
     mailbox_.publish(frame);
     for (unsigned i=0;i<liftCount;++i) push(lifts[i]);
@@ -1260,6 +1274,34 @@ void VehicleAudio::mixAmbient(std::span<float> stereo) noexcept {
     }
 }
 
+void VehicleAudio::mixEnclosure(std::span<float> stereo) noexcept {
+    if (targets_.enclosure<audible && acousticWet_<audible) {
+        acousticHistoryCount_=0u;
+        acousticLow_={};
+        return;
+    }
+    constexpr std::array strength{.24f,.17f,.11f,.065f};
+    const auto mask=acousticHistory_.size()-1u;
+    for (std::size_t i=0;i+1u<stereo.size();i+=2u) {
+        smooth(acousticWet_,targets_.enclosure,acousticBlend_);
+        smooth(acousticLow_.left,stereo[i],acousticPole_);
+        smooth(acousticLow_.right,stereo[i+1u],acousticPole_);
+        acousticHistory_[acousticCursor_]=acousticLow_;
+        StereoGain echo;
+        for (unsigned tap=0;tap<acousticDelays_.size();++tap) {
+            const unsigned lag=acousticDelays_[tap];
+            if (acousticHistoryCount_<lag) continue;
+            auto reflected=acousticHistory_[(acousticCursor_-lag)&mask];
+            if (tap&1u) std::swap(reflected.left,reflected.right);
+            add(echo,strength[tap],reflected);
+        }
+        stereo[i]+=echo.left*acousticWet_;
+        stereo[i+1u]+=echo.right*acousticWet_;
+        acousticCursor_=(acousticCursor_+1u)&mask;
+        acousticHistoryCount_=std::min(acousticHistoryCount_+1u,mask);
+    }
+}
+
 void VehicleAudio::mix(std::span<float> stereo) noexcept {
     std::fill(stereo.begin(),stereo.end(),0.f);
     if (stereo.size()<2) return;
@@ -1269,6 +1311,9 @@ void VehicleAudio::mix(std::span<float> stereo) noexcept {
     mailbox_.consume(targets_);
     if (voiceGeneration_!=targets_.generation) {
         voiceGeneration_=targets_.generation;
+        acousticHistoryCount_=0u;
+        acousticLow_={};
+        acousticWet_=0.f;
         for (unsigned i=0;i<voices_.size();++i) resetVoice(voices_[i],targets_.cars[i],i);
     }
     for (std::size_t i=0;i<count;++i)
@@ -1282,6 +1327,7 @@ void VehicleAudio::mix(std::span<float> stereo) noexcept {
     }
     mixHits(stereo);
     mixPlayerHorn(stereo);
+    mixEnclosure(stereo);
     mixAmbient(stereo);
 }
 }

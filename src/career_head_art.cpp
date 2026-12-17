@@ -30,22 +30,23 @@ CareerHeadArt::CareerHeadArt(gfx::Renderer& renderer,unsigned character):rendere
             material.castShadow=material.castLocalShadow=false;
             material.surfaceWorld=false;
             if (source.name=="Skin") {
-                material.diffuseWrap=.12f;
-                material.subsurface=.28f;
+                material.diffuseWrap=.14f;
+                material.subsurface=.22f;
                 material.subsurfaceRadius=.005f;
-                material.subsurfaceColor={.82f,.46f,.34f,1.f};
-                material.roughness=.54f;
-                material.clearcoat=.08f;
-                material.clearcoatRoughness=.36f;
-                material.detail={384.f,.019f,.044f,.09f};
+                material.subsurfaceColor={.82f,.48f,.36f,1.f};
+                material.roughness=.59f;
+                material.clearcoat=.06f;
+                material.clearcoatRoughness=.41f;
+                material.detail={303.f,.016f,.033f,.057f};
             } else if (source.name=="Hair") {
-                material.roughness=.56f;
-                material.anisotropy=.32f;
-                material.sheen=.08f;
+                material.roughness=.51f;
+                material.anisotropy=.46f;
+                material.sheen=.13f;
+                material.indirectSpecular=.73f;
             } else if (source.name=="Eyes") {
-                material.roughness=.18f;
-                material.clearcoat=.45f;
-                material.clearcoatRoughness=.13f;
+                material.roughness=.23f;
+                material.clearcoat=.29f;
+                material.clearcoatRoughness=.19f;
                 material.probeReflectionsOnly=true;
             }
             for (const auto& vertex:group.vertices)

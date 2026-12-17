@@ -70,6 +70,7 @@ struct VehicleAudioPhysics {
     rf::V3 inductionOffset{};
     float superchargerCapacityBar{};
     bool ambientTraffic{};
+    float occlusion{};
 };
 struct ImpactAudioPhysics {
     rf::V3 position;
@@ -97,6 +98,7 @@ struct VehicleAudioFrame {
     std::span<const HornAudioPhysics> horns{};
     std::optional<rf::V3> playerHorn{};
     std::span<const RoadsideAudioPhysics> roadside{};
+    float enclosure{};
 };
 
 struct StereoGain { float left{},right{}; };
@@ -124,6 +126,7 @@ struct VehicleAudioSnapshot {
     bool cabin{};
     StereoGain playerHorn;
     unsigned playerHornProfile=~0u;
+    float enclosure{};
 };
 
 using AtomicVehicleState=jsd::audio::RealtimeSnapshot<VehicleAudioSnapshot>;
@@ -210,6 +213,7 @@ private:
     void mixHits(std::span<float>) noexcept;
     void mixPlayerHorn(std::span<float>) noexcept;
     void mixAmbient(std::span<float>) noexcept;
+    void mixEnclosure(std::span<float>) noexcept;
 
     static constexpr std::uint32_t eventCapacity=64;
     VehicleAudioAssets assets_;
@@ -234,6 +238,11 @@ private:
     float inverseRate_{},smoothGain_{},smoothPitch_{},smoothLoad_{},smoothPower_{},bodyCutoff_{};
     float bassLowCutoff_{},bassSubCutoff_{};
     float airSlow_{},airFast_{},combustionDrift_{};
+    std::vector<StereoGain> acousticHistory_;
+    std::array<unsigned,4> acousticDelays_{};
+    std::size_t acousticCursor_{},acousticHistoryCount_{};
+    StereoGain acousticLow_;
+    float acousticWet_{},acousticPole_{},acousticBlend_{};
     jsd::audio::StereoPeakLimiter limiter_;
     unsigned rate_=48000,releaseFrames_{},startFrames_{},bandInterval_{};
 };

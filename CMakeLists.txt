@@ -2,7 +2,9 @@ add_library(relay-vehicles STATIC
     src/car_rating.cpp
     src/career_head_art.cpp
     src/driver_art.cpp
+    src/driver_clothing_mesh.cpp
     src/driver_fit.cpp
+    src/driver_head_mesh.cpp
     src/front_seat_rails.cpp
     src/paint_finishes.cpp
     src/vehicle.cpp

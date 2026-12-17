@@ -229,9 +229,7 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
             const float contactSpeed=std::hypot(lon,lat);
             const float drainage=treadModel.drainage*(1.f-.63f*damage.tires[i]);
             // The pressure-speed relation sets the scale. Water depth and tread determine how much of the patch floats.
-            const float planingSpeed=1.77f*std::sqrt(treadModel.pressureKPa)*(1.f+.24f*drainage);
-            const float film=rf::clamp((surface.waterDepth-.00065f-.0016f*drainage)/.0058f);
-            const float planing=film*rf::clamp((contactSpeed-planingSpeed*.75f)/(planingSpeed*.64f));
+            const float planing=tireAquaplaning(surface.waterDepth,contactSpeed,drainage,relativeLoad);
             wheel.hydroplaning=approach(wheel.hydroplaning,planing,planing>wheel.hydroplaning?17.f:10.f,dt);
             const bool wet=surface.surface==Surface::Wet || surface.surface==Surface::WetConcrete || surface.waterDepth>.0006f;
             const float waterGrip=(surface.waterDepth>0.f?1.f-.13f*rf::clamp((contactSpeed-17.f)/36.f)-.55f*wheel.hydroplaning:1.f)*
@@ -279,29 +277,9 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
             wheel.groundSpeed=lon;
             wheel.brakeTorque=braking;
             wheel.absRelease=absActive?rf::clamp(1.f-pedalTorque/std::max(1.f,rawBrake)):0.f;
-            const float free=wheel.omega+drive*dt/inertia;
-            // Hold the current grip estimate through the implicit solve so
-            // the wheel reaction remains monotone as brake torque changes.
-            const auto equation=[&](float omega) {
-                const float demand=(omega*radius-lon)*inverseLongitudinalPeak;
-                return omega-free+tire.longitudinalForce(demand)*radius*dt/inertia;
-            };
-            const float stop=equation(0);
-            const float brakeStep=braking*dt/inertia;
-            float omega=0;
-            if (std::abs(stop)>brakeStep) {
-                const float brakeDirection=stop<0?1.f:-1.f;
-                const float span=(available*radius+braking)*dt/inertia+.01f;
-                float lo=free-span, hi=free+span;
-                for (int j=0;j<10;++j) {
-                    const float mid=(lo+hi)*.5f;
-                    if (equation(mid)+brakeDirection*brakeStep>0)
-                        hi=mid;
-                    else
-                        lo=mid;
-                }
-                omega=(lo+hi)*.5f;
-            }
+            const float dtOverInertia=dt/inertia;
+            const float omega=tire.solveRotation(wheel.omega+drive*dtOverInertia,lon,radius,
+                inverseLongitudinalPeak,dtOverInertia,braking);
             wheel.omega=omega;
             const float longDemand=(omega*radius-lon)*inverseLongitudinalPeak;
             const float scale=tireBrushScale(longDemand,tire.lateralDemand);
