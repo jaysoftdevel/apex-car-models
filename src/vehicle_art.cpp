@@ -228,6 +228,13 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
             if (panel==CrashPart::Hood && kit==3u) response={.20f,.43f,.57f,.24f};
         }
         vehicle_material::paint(material,paint,response,look.wetness,look.dirt);
+    } else if (name=="Satin alloy" || name=="Chrome") {
+        const bool brushed=name=="Satin alloy";
+        material.roughness=(brushed?.295f:.142f)+rf::clamp(look.dirt)*.145f;
+        material.metallic=brushed?.82f:.96f;
+        material.anisotropy=brushed?.42f:.12f;
+        material.wetness=rf::clamp(look.wetness)*.29f;
+        material.detail={355.f,brushed?.042f:.018f,.006f,.034f};
     } else if (name=="Tire") {
         vehicle_material::rubber(material,look.wetness,look.dirt);
     } else if (name=="Vinyl" || name=="Textured trim" || name=="Coated trim" || name.starts_with("Grille")) {
@@ -245,7 +252,10 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         material.metallic=0.f;
         material.roughness=std::clamp(material.roughness,.083f,.13f);
         material.glassIOR=front?1.52f:1.50f;
-        material.grazingOpacity=.06f;
+        material.grazingOpacity=front?.073f:roof?.16f:.125f;
+        material.glassReflectance=front?.039f:.046f;
+        material.glassThickness=front?.0044f:.0038f;
+        material.wetness=rf::clamp(look.wetness)*(front?.085f:.22f);
         // Keep clear panes transparent and let the reflected highlight respond
         // to the same moisture and surface contamination as the bodywork.
         material.roughness+=.052f*vehicle_material::lampCoverResponse(look.wetness,look.dirt,1.f).surfaceHaze;
@@ -363,6 +373,8 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
 unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std::span<const Wheel> wheels,float distance,
                       uint64_t objectId,bool priority,unsigned detail,const VehicleStructureView* view) {
     const auto& car=carSpec(car_);
+    // Limit screen hits to the hero finish. Off-screen rays still use city probes.
+    const bool screenPaint=priority && renderer_.settings().effective.reflections>=gfx::Quality::High;
     const int textureEdge=priority?4096:distance<30.f?1024:distance<70.f?512:256;
     if (requestedLook.drawInCamera) model_.requestTextures(textureEdge,distance*(priority?.30f:1.f));
     auto look=requestedLook;
@@ -446,6 +458,8 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         gfx::Draw draw;
         draw.mesh=part.gpu->mesh;
         draw.material=finish(part,look,lamp);
+        if (screenPaint && part.gpu->materialName.starts_with("Paint") && draw.material.clearcoat>.48f)
+            draw.material.probeReflectionsOnly=false;
         if (panelMissing || starterBay) {
             draw.material.castShadow=false;
             draw.material.castLocalShadow=false;

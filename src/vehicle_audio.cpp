@@ -741,9 +741,12 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
         const auto inductionRelative=cabin?rf::V3{}:relative+car.inductionOffset;
         if (!car.electric && voicing.intake>0.f && detail>audible) {
             const float breath=ease(.10f,.92f,throttle)*ease(idleRpm*1.14f,idleRpm*3.25f,target.rpm);
-            target.intakeAir=rf::mix(.17f,.80f,boost);
+            // The same metered injection that moves the lens drives a short
+            // intake rush. Publish only continuous controls to the audio thread.
+            const float jet=unit(car.injection);
+            target.intakeAir=rf::mix(rf::mix(.17f,.80f,boost),.93f,jet);
             target.induction=spatial(inductionRelative,right,14.f,detail*audibleRange*unit(car.engineGain)*
-                breath*(.35f+.65f*power)*(1.f-.65f*shift)*voicing.intake*(cabin?1.10f:1.f)*transmission);
+                breath*(.35f+.65f*power)*(1.f-.65f*shift)*(voicing.intake+.081f*jet)*(cabin?1.10f:1.f)*transmission);
         }
         const float capacity=rf::clamp(finite(car.superchargerCapacityBar),0.f,.65f);
         target.chargerInstalled=!car.electric && capacity>0.f;

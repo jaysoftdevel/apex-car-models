@@ -71,6 +71,7 @@ struct VehicleAudioPhysics {
     float superchargerCapacityBar{};
     bool ambientTraffic{};
     float occlusion{};
+    float injection{};
 };
 struct ImpactAudioPhysics {
     rf::V3 position;

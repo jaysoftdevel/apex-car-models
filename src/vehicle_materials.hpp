@@ -48,15 +48,17 @@ inline void paint(rf::gfx::Material& material,Color color,PaintResponse response
     const float droplets=water*(1.f-water);
     const float dust=rf::clamp(dirt)*(1.f-film*.49f);
     material.albedo=color;
-    material.roughness=response.roughness;
+    material.roughness=std::clamp(response.roughness*(1.f-.16f*film)+.094f*dust,.09f,.95f);
+    material.indirectSpecular=rf::mix(.94f,1.f,response.metallic)*(1.f-.19f*dust);
     material.metallic=response.metallic;
-    material.clearcoat=response.coat*(.94f-.31f*dust);
+    material.clearcoat=response.coat*(.98f-.38f*dust);
     // Droplets spread a resin highlight while a continuous film smooths its
     // fine texture. Variance keeps the glossy lobe wide enough to sample.
-    const float coatVariance=.0058f+.035f*droplets+.054f*dust*dust;
-    material.clearcoatRoughness=std::sqrt(response.coatRoughness*response.coatRoughness*(1.f-.26f*film)+coatVariance);
+    const float coatVariance=.0038f+.028f*droplets+.060f*dust*dust;
+    material.clearcoatRoughness=std::sqrt(response.coatRoughness*response.coatRoughness*(1.f-.34f*film)+coatVariance);
     material.normalScale*=1.f-.24f*film-.17f*dust;
-    material.wetness=.28f*water;
+    material.wetness=.34f*water;
+    material.wetnessVariation=.46f;
     material.dust=.46f*dust;
     const float flake=(.73f+.68f*response.metallic)*(1.f-.57f*film);
     // The renderer filters the grain at the pixel footprint. Sample it in
