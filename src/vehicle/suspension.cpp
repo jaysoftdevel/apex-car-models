@@ -1,6 +1,7 @@
 #include "vehicle.hpp"
 #include "vehicle/calibration.hpp"
 #include "vehicle/tire_contact.hpp"
+#include "vehicle/tire_smoke.hpp"
 
 #include <algorithm>
 #include <array>
@@ -201,6 +202,7 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
         const float rawBrake=missing?0.f:brakeEffort*brakeShare*fade;
         const float parkingTorque=front || missing?0.f:parkingEffort;
         wheel.parkingBrakeTorque=parkingTorque;
+        float slipMagnitude=0.f;
         if (!wheel.grounded) {
             wheel.omega+=(drive-wheel.omega*.13f)*dt/inertia;
             wheel.brakeTorque=rawBrake+parkingTorque;
@@ -305,12 +307,13 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
             wheel.slipRatio=wheel.longitudinalSlipSpeed/slipSpeed;
             wheel.slip=std::abs(wheel.slipRatio);
             wheel.gripUsed=limit>1.f?rf::clamp(std::hypot(wheel.longitudinalForce,wheel.lateralForce)/limit):0.f;
-            const float slipMagnitude=std::hypot(wheel.slip/surface.peakRatio,lateralSlip);
+            slipMagnitude=std::hypot(wheel.slip/surface.peakRatio,lateralSlip);
             wheel.skid=rf::clamp((slipMagnitude-.75f)*.54f)*rf::clamp((speed+std::abs(lat))/8.f);
             wheel.rutRumble=surface.roughness*rf::clamp(speed/24.f)*rf::clamp(.22f+std::abs(rf::dot(velocity,normal))*.76f);
             splash+=rf::clamp(surface.waterDepth*440.f)*rf::clamp(speed*.053f);
             dirt+=surface.loose*(1.f-.61f*surface.compaction)*rf::clamp((speed*.026f+wheel.skid*.54f));
         }
+        updateTreadSmoke(wheel,missing?0.f:slipMagnitude,s.tread(front),dt);
         wheel.temperature=rf::clamp(wheel.temperature+(wheel.skid*.084f+wheel.gripUsed*.022f+speed*.00032f-
              (wheel.temperature-.25f)*(surface.loose>.4f?.072f:.051f))*dt,.22f,1.14f);
         const float brakeEnergy=std::max(0.f,wheel.brakeTorque-wheel.parkingBrakeTorque)*std::abs(wheel.omega);

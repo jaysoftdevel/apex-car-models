@@ -1,5 +1,6 @@
 #include "vehicle_art.hpp"
 #include "vehicle_shadow.hpp"
+#include "scene/rear_glass.hpp"
 #include "scene/windshield_glass.hpp"
 #include <frontier/platform.hpp>
 
@@ -68,6 +69,7 @@ jsd::SceneAsset loadVehicleAsset(CarClass car) {
     const auto path=rf::executableDirectory()/"assets"/"vehicles"/(std::string(vehicleAssetStem(car))+".glb");
     auto asset=jsd::loadGltf(path,{},jsd::MeshStorage::Indexed);
     sealAlbedoMaps(asset);
+    if (car==CarClass::FoundryGt) scene_detail::bakeFoundryRearGlass(asset);
     return asset;
 }
 Mat4 turn(V3 axis,float angle) {
@@ -99,7 +101,8 @@ std::span<const gfx::SurfaceMark> visualMarks(std::span<const PanelScar> scars,S
 }
 
 bool brittleSurface(const gfx::Material& material,std::string_view name) {
-    return material.glassIOR>0.f || name=="Window" || name.ends_with("lens") || name.ends_with("cover");
+    return material.glassIOR>0.f || name=="Window" || name==scene_detail::heatedRearGlass ||
+           name.ends_with("lens") || name.ends_with("cover");
 }
 
 }
@@ -143,8 +146,11 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
         if (group=="cabin") cabins[level]=true;
         const auto lamp=unsigned(part.panel)-firstLamp;
         if (lamp<lampLiners[level].size() && source.materialName=="Optical liner") lampLiners[level][lamp]=true;
-        if (source.material.alphaMode==gfx::AlphaMode::Blend)
-            part.optics=vehicle_material::opticalSurface(group,source.materialName,car==productionCar);
+        if (source.material.alphaMode==gfx::AlphaMode::Blend) {
+            const std::string_view pane=source.materialName==scene_detail::heatedRearGlass?
+                "Window":std::string_view(source.materialName);
+            part.optics=vehicle_material::opticalSurface(group,pane,car==productionCar);
+        }
         if ((group.starts_with("wheel") || group.starts_with("brake")) &&
             group.size()==6 && group.back()>='0' && group.back()<='3') {
             part.corner=group.back()-'0';
@@ -254,7 +260,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     } else if (name=="Black leather" || name=="Seat cloth" || name=="Soft dash" ||
                name=="Steering rim" || name=="Cabin carpet") {
         vehicle_material::upholstery(material,name=="Seat cloth" || name=="Cabin carpet");
-    } else if (name=="Window") {
+    } else if (name=="Window" || name==scene_detail::heatedRearGlass) {
         const bool front=part.optics==OpticalSurface::Windshield;
         const bool roof=part.optics==OpticalSurface::RoofGlass;
         const bool smokedCanopy=car_==CarClass::MeridianR6 && (roof || part.optics==OpticalSurface::SideGlass);
@@ -376,6 +382,8 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     // Let only backed panes and lenses transmit. Texture and vertex alpha cannot
     // cut holes in a solid panel, even when the imported material is marked Mask or Blend.
     if (part.optics==OpticalSurface::Solid) vehicle_material::seal(material);
+    else if (name==scene_detail::heatedRearGlass)
+        material.albedo.a*=255.f/scene_detail::clearPaneAlpha;
     else material.albedoTexture={}; // The pane's authored tint controls transmission uniformly.
     return material;
 }
@@ -451,7 +459,10 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
     if (stable) {
         gfx::Draw caster;
         caster.drawInCamera=caster.captureInProbes=caster.captureInReflections=false;
-        caster.material.castLocalShadow=caster.material.receiveShadow=false;
+        // The same closed silhouette goes into each selected streetlight
+        // map. Detailed visible panels must never cast on top of it.
+        caster.material.castLocalShadow=true;
+        caster.material.receiveShadow=false;
         const auto first=objectId+internalIdBase_+VehicleInternals::objectSlots;
         caster.mesh=tyreCaster_;
         for (unsigned i=0;i<hubs.size();++i) {
@@ -497,6 +508,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         draw.mesh=part.gpu->mesh;
         draw.material=finish(part,look,lamp);
         if (part.corner>=0?stable:solidBody) draw.material.castShadow=false;
+        else if (stable && draw.material.castShadow) draw.material.castLocalShadow=true;
         if (screenPaint && part.gpu->materialName.starts_with("Paint") && draw.material.clearcoat>.48f)
             draw.material.probeReflectionsOnly=false;
         if (panelMissing || starterBay) {

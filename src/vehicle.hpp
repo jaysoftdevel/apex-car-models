@@ -181,6 +181,7 @@ struct Wheel {
     bool grounded{};
     float contactBlend{};
     float longitudinalForce{}, lateralForce{}, lateralSpeed{}, longitudinalSlipSpeed{};
+    float treadRiseK{}, rubberSmoke{}; // Local surface temperature rise and normalized emission rate.
 };
 struct TireFeedback {
     float braking{}, handbrake{}, cornering{}, wheelspin{};
