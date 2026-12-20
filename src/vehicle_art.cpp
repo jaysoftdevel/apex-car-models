@@ -1,6 +1,7 @@
 #include "vehicle_art.hpp"
 #include "vehicle_shadow.hpp"
 #include "scene/rear_glass.hpp"
+#include "scene/registration.hpp"
 #include "scene/windshield_glass.hpp"
 #include <frontier/platform.hpp>
 
@@ -69,6 +70,7 @@ jsd::SceneAsset loadVehicleAsset(CarClass car) {
     const auto path=rf::executableDirectory()/"assets"/"vehicles"/(std::string(vehicleAssetStem(car))+".glb");
     auto asset=jsd::loadGltf(path,{},jsd::MeshStorage::Indexed);
     sealAlbedoMaps(asset);
+    scene_detail::finishRegistration(asset,unsigned(car));
     if (car==CarClass::FoundryGt) scene_detail::bakeFoundryRearGlass(asset);
     return asset;
 }
@@ -319,11 +321,19 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         }
         const float intensity=output*look.headlampGain*lampOutput*circuit;
         material.emissive={intensity*lamp.r,intensity*lamp.g,intensity*lamp.b,1};
+    } else if (name=="Glassport registration" || name=="Registration light") {
+        const float power=look.headlight*(1.f-.46f*rf::clamp(look.dirt));
+        const float flux=(name=="Registration light"?1.24f:.29f)*power;
+        material.emissive={flux*.89f,flux*.955f,flux,1.f};
+        material.wetness=.12f*rf::clamp(look.wetness);
+        material.dust=.52f*rf::clamp(look.dirt);
     } else if (name=="Tail lens") {
-        const float intensity=(.21f*look.headlight*look.tailLampGain+look.rearLampFill+1.40f*look.brake)*lampOutput;
-        material.emissive={intensity,intensity*.044f,intensity*.018f,1};
+        // A red core should remain distinguishable from the brake and
+        // indicator optics after the display shoulder compresses highlights.
+        const float intensity=(.28f*look.headlight*look.tailLampGain+look.rearLampFill+1.87f*look.brake)*lampOutput;
+        material.emissive={intensity,intensity*.032f,intensity*.012f,1};
     } else if (name=="Stop lens") {
-        const float intensity=1.96f*look.brake*lampOutput;
+        const float intensity=2.40f*look.brake*lampOutput;
         material.emissive={intensity,intensity*.044f,intensity*.018f,1};
     } else if (name=="Indicator lens") {
         const unsigned side=part.panel==CrashPart::RightHeadlight || part.panel==CrashPart::RightTaillight?1u:0u;
@@ -509,7 +519,8 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         draw.material=finish(part,look,lamp);
         if (part.corner>=0?stable:solidBody) draw.material.castShadow=false;
         else if (stable && draw.material.castShadow) draw.material.castLocalShadow=true;
-        if (screenPaint && part.gpu->materialName.starts_with("Paint") && draw.material.clearcoat>.48f)
+        if (screenPaint && part.gpu->materialName.starts_with("Paint") && draw.material.clearcoat>.48f &&
+            draw.material.clearcoatRoughness<.36f)
             draw.material.probeReflectionsOnly=false;
         if (panelMissing || starterBay) {
             draw.material.castShadow=false;

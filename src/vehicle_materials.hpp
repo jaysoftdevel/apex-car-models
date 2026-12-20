@@ -48,18 +48,22 @@ inline void paint(rf::gfx::Material& material,Color color,PaintResponse response
     const float droplets=water*(1.f-water);
     const float dust=rf::clamp(dirt)*(1.f-film*.49f);
     material.albedo=color;
-    material.roughness=std::clamp(response.roughness*(1.f-.16f*film)+.094f*dust,.09f,.95f);
+    // Keep the broad pigmented lobe distinct from the tight resin layer.
+    // The renderer already smooths a wet surface, so applying that again
+    // here turned the two highlights into one large white patch.
+    material.roughness=std::clamp(response.roughness+.024f*response.coat+.094f*dust,.09f,.95f);
     material.indirectSpecular=rf::mix(.94f,1.f,response.metallic)*(1.f-.19f*dust);
     material.metallic=response.metallic;
-    material.clearcoat=response.coat*(.98f-.38f*dust);
+    material.clearcoat=rf::mix(response.coat,.995f,.18f*film)*(1.f-.38f*dust);
     // Droplets spread a resin highlight while a continuous film smooths its
     // fine texture. Variance keeps the glossy lobe wide enough to sample.
     // A clean lacquer image has a tight lobe. Dirt and isolated beads
     // broaden luminous signs more than a continuous sheet of water.
-    const float coatVariance=.0026f+.031f*droplets+.067f*dust*dust;
-    material.clearcoatRoughness=std::sqrt(response.coatRoughness*response.coatRoughness*(.90f-.32f*film)+coatVariance);
+    const float coatVariance=.0024f+.017f*droplets+.073f*dust*dust;
+    material.clearcoatRoughness=std::max(.105f,
+        std::sqrt(response.coatRoughness*response.coatRoughness*(.80f-.29f*film)+coatVariance));
     material.normalScale*=1.f-.24f*film-.17f*dust;
-    material.wetness=.34f*water;
+    material.wetness=.30f*water;
     material.wetnessVariation=.46f;
     material.dust=.46f*dust;
     const float flake=(.73f+.68f*response.metallic)*(1.f-.57f*film);
