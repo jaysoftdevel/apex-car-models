@@ -67,6 +67,7 @@ void Vehicle::place(jsd::PhysicsWorld& world,V3 ground,V3 forward) {
     spoilerRaised_=false;
     parkingHold_=false;
     chassisOnGround_=false;
+    course_={};
     groundStrike=groundScrape={};
     gear=1;
     pendingShift_=0;
@@ -78,6 +79,7 @@ void Vehicle::restoreMotion(jsd::PhysicsWorld& world,const jsd::BodyState& saved
     world.angularVelocity(body,saved.angularVelocity);
     previous=state=world.state(body);
     chassisOnGround_=false;
+    course_={};
     groundStrike=groundScrape={};
     speed=rf::length(state.velocity);
     const auto transform=rf::compose(state.position,state.rotation);
@@ -109,7 +111,7 @@ float Vehicle::steeringLimit(float speedMps) const {
     const float aeroLoad=rf::clamp(1.f+downforce/weight,.78f,1.8f);
     const float speedSquared=std::max(144.f,absoluteSpeed*absoluteSpeed);
     // At road speed, cap the requested turn radius by available lateral acceleration.
-    const float adhesion=std::atan(s.wheelbase*gravity*setup.grip*aeroLoad*.93f/speedSquared);
+    const float adhesion=std::atan(s.wheelbase*gravity*setup.grip*aeroLoad*.966f/speedSquared);
     const float limit=rf::mix(movingLimit,std::min(movingLimit,adhesion),highwaySteering(absoluteSpeed));
     const float speedRatio=absoluteSpeed/6.3f;
     const float square=speedRatio*speedRatio;
@@ -414,12 +416,41 @@ float Vehicle::controlSteering(const Control& input,V3 forward,V3 side,V3 up,flo
     const float alignment=rf::clamp(frontFlow,-.53f,.53f)*flowControl*assistance;
     const float neutral=(1.f-smoothStep(.006f,.075f,std::abs(requestedInput)))*contact*highSpeed*
         (1.f-parkingBrake_)*(1.f-overdrive)*(1.f-slide)*(1.f-smoothStep(.07f,.45f,brake));
-    const float neutralTrim=rf::clamp(-yaw*.075f,-base*.67f,base*.67f)*neutral;
+    float neutralTrim=rf::clamp(-yaw*.075f,-base*.67f,base*.67f)*neutral;
+
+    // Yaw damping alone cannot reject steady crosswinds or uneven water drag.
+    // Remember the driver's straight line only while the wheel stays centred.
+    // Steering works through the front contact patches, including their grip limit.
+    const bool tracking=rf::dot(course_.right,course_.right)>.5f;
+    const bool straight=requestedInput==0.f && !input.reverse && longitudinal>18.f && parkingBrake_<.03f &&
+        brake<.14f && driftBlend<.02f && std::abs(yaw)<(tracking?.22f:.075f) && std::abs(slip)<(tracking?.08f:.032f);
+    if (!straight) {
+        course_={};
+    } else if (confidence<=.75f || contacts<3) {
+        // Keep the reference across a short crest without steering in the air.
+        if (tracking && (course_.unloadedSeconds+=dt)>.35f) course_={};
+    } else {
+        if (!tracking) {
+            course_.right=rf::normalized(V3{forward.z,0.f,-forward.x});
+            course_.offset=rf::dot(state.position,course_.right);
+        }
+        course_.unloadedSeconds=0.f;
+        const float across=rf::dot(state.velocity,course_.right);
+        const float offset=rf::dot(state.position,course_.right)-course_.offset;
+        // A collision or a lane change must not pull the car back across traffic.
+        if (std::abs(offset)>1.5f) course_={};
+        else {
+            const float centring=1.14f*across+.98f*rf::clamp(offset,-.9f,.9f);
+            const float correctionAngle=.63f*slip-.235f*yaw-centring/travel;
+            const float assist=confidence*smoothStep(18.f,36.f,longitudinal);
+            neutralTrim=rf::mix(neutralTrim,rf::clamp(correctionAngle,-.025f,.025f),assist);
+        }
+    }
     const float trim=neutralTrim+rf::clamp(-excess*.127f,-.115f,.115f)*flowControl*assistance*(1.f-.28f*counter);
     const float envelope=std::min(s.steeringLockDegrees*rf::pi/180.f,base+std::abs(alignment+trim)+extra);
     const float requested=rf::clamp(nominal+alignment+trim+std::copysign(extra,steerInput),-envelope,envelope);
     const float centreResponse=(1.f-driftInput)*(1.f-largeSlide)*rf::mix(20.f,15.f,highSpeed);
-    const float response=rf::mix(36.f,12.4f,highSpeed)+slide*contact*10.8f+centreResponse;
+    const float response=rf::mix(36.f,14.5f,highSpeed)+slide*contact*10.8f+centreResponse;
     steering=rf::clamp(rf::mix(steering,requested,rf::dampingWeight(response,dt)),-envelope,envelope);
     if (std::abs(requested-steering)<.00008f) steering=requested;
 

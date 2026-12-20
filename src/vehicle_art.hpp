@@ -27,6 +27,7 @@ struct VehicleLook {
     float tailLampGain=1.f;
     float frontLampFill{};
     float rearLampFill{};
+    bool stableShadow{};
 };
 
 class VehicleArt {
@@ -78,6 +79,7 @@ private:
     VehicleLamps lamps_;
     VehicleInternals internals_;
     jsd::GpuRigidModel model_;
+    gfx::MeshId shellCaster_{},tyreCaster_{};
     std::array<std::vector<Part>,vehicleMeshLods> lods_;
     std::vector<Mat4> chassisToPart_{Mat4::identity()};
     unsigned internalIdBase_{};

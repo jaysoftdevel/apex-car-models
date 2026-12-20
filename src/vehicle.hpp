@@ -309,5 +309,9 @@ private:
     bool spoilerRaised_{};
     bool parkingHold_{};
     bool chassisOnGround_{};
+    struct StraightCourse {
+        V3 right{};
+        float offset{},unloadedSeconds{};
+    } course_;
 };
 }

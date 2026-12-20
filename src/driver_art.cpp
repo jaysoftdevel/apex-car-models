@@ -187,6 +187,12 @@ void DriverArt::drawSeat(const DriverFit& cabin,const Mat4& pose,const VehicleLo
         gfx::Draw driver;
         driver.mesh=mesh;
         driver.material=material;
+        // Keep visor glass and the vehicle finish on the physical shading path.
+        if (material.alphaMode==gfx::AlphaMode::Opaque || material.alphaMode==gfx::AlphaMode::Mask) {
+            driver.material.celShaded=true;
+            driver.material.subsurface=driver.material.sheen=0.f;
+            driver.material.indirectSpecular=0.f;
+        }
         driver.modelMatrix=pose*basis;
         driver.objectId=drawId+part;
         driver.captureInProbes=false;

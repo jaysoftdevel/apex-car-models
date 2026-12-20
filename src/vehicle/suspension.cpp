@@ -147,8 +147,8 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
         (1.f-smoothStep(.05f,.25f,parkingBrake_)):0.f;
     const float driveDirection=gear<0?-1.f:1.f;
     const bool tractionActive=throttle>.06f && motorTorque_*driveDirection>0.f;
-    const float axleControl=smoothStep(13.f,30.f,speed)*(1.f-smoothStep(.012f,.18f,std::abs(keySteering_)))*
-        (1.f-parkingBrake_)*(1.f-driftBlend)*(1.f-burnout);
+    const float roadControl=smoothStep(13.f,30.f,speed)*(1.f-parkingBrake_)*(1.f-driftBlend)*(1.f-burnout);
+    const float axleControl=roadControl*(1.f-smoothStep(.012f,.18f,std::abs(keySteering_)));
     std::array<float,4> tractionTorque{-1.f,-1.f,-1.f,-1.f};
     for (unsigned i=0;i<wheels.size();++i) {
         auto& wheel=wheels[i];
@@ -164,7 +164,9 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
         const float turning=rf::clamp(std::abs(wheel.slipAngle)/(surface.peakAngle*1.16f));
         const float reserve=std::sqrt(1.f-(.81f-.47f*poweredSlide)*turning*turning);
         const float radius=s.radius(front)-wheel.deflection*.36f;
-        tractionTorque[i]=wheel.normalLoad*wheel.gripLimit*radius*reserve*(1.08f+.34f*poweredSlide-.64f*spin);
+        // Preserve lateral authority under power before the driven tires break free.
+        const float margin=roadControl*(.10f+.10f*smoothStep(.00015f,.0015f,surface.waterDepth));
+        tractionTorque[i]=wheel.normalLoad*wheel.gripLimit*radius*reserve*(1.08f-margin+.34f*poweredSlide-.64f*spin);
     }
     for (unsigned i=0;i<wheels.size();++i) {
         auto& wheel=wheels[i];
@@ -232,7 +234,10 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
             const float planing=tireAquaplaning(surface.waterDepth,contactSpeed,drainage,relativeLoad);
             wheel.hydroplaning=approach(wheel.hydroplaning,planing,planing>wheel.hydroplaning?17.f:10.f,dt);
             const bool wet=surface.surface==Surface::Wet || surface.surface==Surface::WetConcrete || surface.waterDepth>.0006f;
-            const float waterGrip=(surface.waterDepth>0.f?1.f-.13f*rf::clamp((contactSpeed-17.f)/36.f)-.55f*wheel.hydroplaning:1.f)*
+            // The surface already accounts for wet friction. Scale the additional
+            // speed loss with film depth so a damp patch cannot cause a grip step.
+            const float film=smoothStep(.00015f,.0017f,surface.waterDepth);
+            const float waterGrip=(1.f-.05f*film*rf::clamp((contactSpeed-17.f)/36.f)-.48f*wheel.hydroplaning)*
                 (wet?setup.rainGrip:1.f);
             const float soilTarget=surface.loose*rf::clamp(longitudinalSpeed*.24f)*(1.f-.49f*surface.compaction);
             wheel.soil=approach(wheel.soil,soilTarget,soilTarget>wheel.soil?1.9f:.44f+longitudinalSpeed*.045f,dt);
@@ -244,7 +249,12 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
             const float relaxation=rf::clamp((longitudinalSpeed+4.f)*dt/(front?.38f:.45f));
             if (wheel.slipAngle*targetAngle<=0.f) wheel.slipAngle=0.f;
             wheel.slipAngle=rf::mix(wheel.slipAngle,targetAngle,speed<2.1f?1.f:relaxation);
-            const float peakAngle=surface.peakAngle*1.14f;
+            // Build cornering force earlier on pavement, especially at the rear
+            // in rain. Retain the original breakaway for deliberate drifts.
+            const bool paved=surface.surface==Surface::Asphalt || surface.surface==Surface::Concrete ||
+                surface.surface==Surface::Wet || surface.surface==Surface::WetConcrete;
+            const float response=wet?(front?1.00f:.99f):1.08f;
+            const float peakAngle=surface.peakAngle*(paved?rf::mix(response,1.14f,driftBlend):1.14f);
             const float lateralSlip=std::tan(wheel.slipAngle)/std::tan(peakAngle);
             const float inverseLongitudinalPeak=1.f/(slipSpeed*surface.peakRatio);
             const float ratio=(wheel.omega*radius-lon)/slipSpeed;
@@ -257,7 +267,7 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
             const float sideways=rf::mix(-lateralSlip,-lat*inverseLongitudinalPeak,detachedTread);
             const float available=limit*tireSlidingRetention(sliding,surface.slidingGrip,front);
             const float alongGrip=1.f-.09f*wheel.hydroplaning;
-            const float acrossGrip=.99f-.04f*surface.loose-.24f*wheel.hydroplaning;
+            const float acrossGrip=.99f-.04f*surface.loose-.18f*wheel.hydroplaning;
             const TireContact tire{available*alongGrip,available*acrossGrip,sideways};
             const bool absActive=longitudinalSpeed>2.8f && brake>.065f;
             const float lock=brakingSlip/surface.peakRatio;

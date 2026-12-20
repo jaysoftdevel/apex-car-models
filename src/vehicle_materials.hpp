@@ -54,8 +54,10 @@ inline void paint(rf::gfx::Material& material,Color color,PaintResponse response
     material.clearcoat=response.coat*(.98f-.38f*dust);
     // Droplets spread a resin highlight while a continuous film smooths its
     // fine texture. Variance keeps the glossy lobe wide enough to sample.
-    const float coatVariance=.0038f+.028f*droplets+.060f*dust*dust;
-    material.clearcoatRoughness=std::sqrt(response.coatRoughness*response.coatRoughness*(1.f-.34f*film)+coatVariance);
+    // A clean lacquer image has a tight lobe. Dirt and isolated beads
+    // broaden luminous signs more than a continuous sheet of water.
+    const float coatVariance=.0026f+.031f*droplets+.067f*dust*dust;
+    material.clearcoatRoughness=std::sqrt(response.coatRoughness*response.coatRoughness*(.90f-.32f*film)+coatVariance);
     material.normalScale*=1.f-.24f*film-.17f*dust;
     material.wetness=.34f*water;
     material.wetnessVariation=.46f;

@@ -1,4 +1,5 @@
 #include "vehicle_art.hpp"
+#include "vehicle_shadow.hpp"
 #include "scene/windshield_glass.hpp"
 #include <frontier/platform.hpp>
 
@@ -112,20 +113,29 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
       windshieldCorners_(scene_detail::frontGlassCorners(asset,carSpec(car).massCenter())),
       lamps_(readVehicleLamps(asset,carSpec(car).massCenter())),
       internals_(renderer,carSpec(car),asset),
-      model_(renderer,std::move(asset),profile.deferred,jsd::RigidTextureStorage::Compressed) {
+      model_(renderer,vehicle_shadow::withCasters(std::move(asset),fitment_.body().min.z,fitment_.body().max.z),
+             profile.deferred,jsd::RigidTextureStorage::Compressed) {
     std::unordered_map<std::string,uint32_t> ids;
+    std::unordered_map<std::string,std::array<unsigned,vehicleMeshLods>> occurrences;
     std::array<std::array<bool,5>,vehicleMeshLods> core{};
     std::array<bool,vehicleMeshLods> cabins{};
     std::array<std::array<bool,4>,vehicleMeshLods> lampLiners{};
     for (const auto& source:model_.parts()) {
         const std::string_view name=source.nodeName;
+        if (name==vehicle_shadow::shellNode) { shellCaster_=source.mesh; continue; }
+        if (name==vehicle_shadow::tyreNode) { tyreCaster_=source.mesh; continue; }
         if (name.size()<6 || !name.starts_with("LOD") || name[3]<'0' || name[3]>'2' || name[4]!='/')
             throw std::runtime_error("Invalid vehicle GLB part name: "+source.nodeName);
         const auto level=unsigned(name[3]-'0');
         const auto group=name.substr(5);
         auto& part=lods_[level].emplace_back();
         part.gpu=&source;
-        const auto key=std::string(group)+"/"+source.materialName;
+        // A GLB may split paint or glass into several primitives with the
+        // same name. Keep motion history distinct within each LOD and reuse
+        // the corresponding ordinal when the visible LOD changes.
+        auto key=std::string(group)+"/"+source.materialName;
+        const auto ordinal=occurrences[key][level]++;
+        key+="/"+std::to_string(ordinal);
         part.id=ids.try_emplace(key,static_cast<uint32_t>(ids.size())).first->second;
         if (const auto panel=std::find_if(panelNames.begin(),panelNames.end(),[&](const auto& entry) {
                 return group==entry.first;
@@ -170,7 +180,7 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
             if (!backed) part.optics=OpticalSurface::Solid;
         }
     }
-    if (ids.size()+VehicleInternals::objectSlots>256u)
+    if (ids.size()+VehicleInternals::objectSlots+5u>256u)
         throw std::runtime_error("Vehicle GLB exceeds its per-car draw ID range");
     internalIdBase_=static_cast<unsigned>(ids.size());
 }
@@ -431,6 +441,34 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
             exposedHubs[i]=view->sees(hubs[i],{{},{.12f,radius*.66f,radius*.66f}},{i%2?1.f:-1.f,0,0});
         }
     }
+    // Keep the sun silhouette independent of wheel spin, streaming and the
+    // camera's LOD. Detached large panels must leave holes in the silhouette.
+    constexpr auto majorPanels=crashPart(CrashPart::Hood)|crashPart(CrashPart::RearDeck)|
+        crashPart(CrashPart::FrontBumper)|crashPart(CrashPart::RearBumper);
+    const bool stable=look.stableShadow && shellCaster_.value && tyreCaster_.value &&
+        renderer_.settings().effective.shadows!=gfx::Quality::Off;
+    const bool solidBody=stable && !(missing&majorPanels);
+    if (stable) {
+        gfx::Draw caster;
+        caster.drawInCamera=caster.captureInProbes=caster.captureInReflections=false;
+        caster.material.castLocalShadow=caster.material.receiveShadow=false;
+        const auto first=objectId+internalIdBase_+VehicleInternals::objectSlots;
+        caster.mesh=tyreCaster_;
+        for (unsigned i=0;i<hubs.size();++i) {
+            if (missing&crashPart(static_cast<CrashPart>(unsigned(CrashPart::LeftFrontWheel)+i))) continue;
+            const float diameter=2.f*car.radius(i<2);
+            caster.modelMatrix=hubs[i]*rf::compose({},{},{car.tread(i<2)*.94f,diameter,diameter});
+            caster.objectId=first+i;
+            renderer_.submit(caster);
+        }
+        if (solidBody) {
+            caster.mesh=shellCaster_;
+            caster.modelMatrix=chassis;
+            caster.objectId=first+4u;
+            caster.surfaceDamage={chassisMarks,false};
+            renderer_.submit(caster);
+        }
+    }
     std::array<float,4> lamps{1.f,1.f,1.f,1.f};
     if (look.damage) {
         for (unsigned i=0;i<lamps.size();++i) lamps[i]=lampOutput(*look.damage,i%2,i<2,lod);
@@ -458,6 +496,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         gfx::Draw draw;
         draw.mesh=part.gpu->mesh;
         draw.material=finish(part,look,lamp);
+        if (part.corner>=0?stable:solidBody) draw.material.castShadow=false;
         if (screenPaint && part.gpu->materialName.starts_with("Paint") && draw.material.clearcoat>.48f)
             draw.material.probeReflectionsOnly=false;
         if (panelMissing || starterBay) {
