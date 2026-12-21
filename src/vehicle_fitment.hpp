@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vehicle.hpp"
+#include "vehicle_lamps.hpp"
 #include <array>
 #include <vector>
 
@@ -20,6 +21,7 @@ public:
     struct WheelSeat {
         Bounds tyre;
         float treadRadius{},lipRadius{};
+        std::array<float,vehicleMeshLods> minimumSag{};
     };
 
     VehicleFitment(CarClass,const jsd::SceneAsset&);

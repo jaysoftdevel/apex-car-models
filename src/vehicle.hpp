@@ -252,6 +252,8 @@ public:
     void place(jsd::PhysicsWorld&, const Track&, float s, float offset);
     void place(jsd::PhysicsWorld&, V3 ground, V3 forward);
     void restoreMotion(jsd::PhysicsWorld&,const jsd::BodyState&);
+    // Seed suspension and the contact history before the first simulation step.
+    void settleWheelContacts(const TerrainSurface&);
     void apply(jsd::PhysicsWorld&, const TerrainSurface&, const Control&, float dt,V3 wind={});
     Impact collide(const jsd::BodyState& before,V3 point,V3 inwardNormal,float normalSpeed,V3 tangentialVelocity={},
         std::optional<V3> localContact={});
@@ -277,6 +279,7 @@ public:
     V3 localWheel(unsigned wheel) const;
     Mat4 pose(float alpha) const;
     std::array<Wheel,4> interpolatedWheels(float alpha) const;
+    std::array<Wheel,4> renderWheels(float alpha,const Mat4& chassis) const;
 
     CarClass model;
     Setup setup;

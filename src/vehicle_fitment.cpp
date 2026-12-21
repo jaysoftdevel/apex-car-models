@@ -37,6 +37,30 @@ bool rimSkin(std::string_view material) {
     return material=="Wheel spokes" || material=="Wheel lips" || material=="Wheel barrels";
 }
 
+// A simplified tread can have flat spots even if its largest vertex
+// radius is right. Bound the support for every spin angle once on import.
+// The lower of two endpoint projections is conservative across each arc.
+// A single bound per mesh avoids moving the hub up and down as it spins.
+float minimumTreadSag(const jsd::MeshAsset& mesh,float radius) {
+    constexpr unsigned count=128;
+    static const auto directions=[] {
+        std::array<V3,count+1> axes{};
+        for (unsigned i=0;i<axes.size();++i) {
+            const float a=2.f*rf::pi*float(i)/float(count);
+            axes[i]={0,std::cos(a),std::sin(a)};
+        }
+        return axes;
+    }();
+    std::array<float,count> support{};
+    for (const auto& vertex:mesh.vertices) {
+        const auto p=vertex.p;
+        if (p.y*p.y+p.z*p.z<radius*radius*.75f) continue;
+        for (unsigned i=0;i<count;++i)
+            support[i]=std::max(support[i],std::min(rf::dot(directions[i],p),rf::dot(directions[i+1],p)));
+    }
+    return std::clamp(radius-*std::ranges::min_element(support),0.f,.042f);
+}
+
 bool mirrorGroup(std::string_view group) { return group=="mirror_neg" || group=="mirror_pos"; }
 }
 
@@ -125,8 +149,10 @@ VehicleFitment::VehicleFitment(CarClass model,const jsd::SceneAsset& asset)
     for (std::size_t i=0;i<asset.nodes.size();++i) {
         const auto& node=asset.nodes[i];
         const std::string_view name=node.name;
-        if (!name.starts_with("LOD0/")) continue;
+        if (name.size()<5 || !name.starts_with("LOD") || name[4]!='/') continue;
+        const auto level=unsigned(name[3]-'0');
         const auto group=name.substr(5);
+        if (level>=vehicleMeshLods || (level && !group.starts_with("wheel"))) continue;
         const auto mount=std::ranges::find_if(mounts,[&](const auto& entry) { return entry.first==group; });
         const bool shell=group=="body" || group=="hood_trim" || group=="rear_deck" ||
             group=="bumper_front" || group=="bumper_rear" || group.starts_with("skirt_");
@@ -136,9 +162,13 @@ VehicleFitment::VehicleFitment(CarClass model,const jsd::SceneAsset& asset)
         const auto modelMatrix=wheel?Mat4::identity():pose[i];
         for (const int index:node.meshes) {
             const auto& mesh=asset.meshes[std::size_t(index)];
-            const std::string_view material=mesh.material>=0?asset.materials[std::size_t(mesh.material)].name:"";
+            const auto material=mesh.material>=0?std::string_view{asset.materials[std::size_t(mesh.material)].name}:std::string_view{};
             const bool tyre=material=="Tire" || material=="Tyre";
-            if (wheel && !rimSkin(material) && !tyre) continue;
+            if (wheel && tyre) {
+                const auto corner=unsigned(group.back()-'0');
+                wheels_[corner].minimumSag[level]=minimumTreadSag(mesh,car.radius(corner<2));
+            }
+            if (level || (wheel && !rimSkin(material) && !tyre)) continue;
             // Some targa roofs are exported as glass primitives inside the body node.
             const bool roof=roofNode || (group=="body" && material=="Window");
             const bool exterior=(shell && bodySkin(material)) || roof;

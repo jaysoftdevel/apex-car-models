@@ -434,6 +434,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
 
     std::array<Mat4,4> hubs{},rotating{};
     std::array<bool,4> exposedHubs{};
+    std::array<float,4> tireSag{};
     for (unsigned i=0;i<4;++i) {
         const auto mount=car.wheelMount(i);
         const float rest=car.ride+wheelMountHeight-car.radius(i<2);
@@ -449,6 +450,16 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
             const auto offset=gfx::deformSurfacePoint(well,marks)-well;
             hub=hub+V3{rf::clamp(offset.x*.52f,-.15f,.15f),rf::clamp(offset.y*.18f,-.045f,.045f),
                 rf::clamp(offset.z*.52f,-.16f,.16f)}*twist;
+        }
+        tireSag[i]=wheel.deflection;
+        const float cosine=rf::dot(rf::transformVector(pose,{0,1,0}),wheel.normal);
+        if (wheel.grounded && cosine>.30f && wheel.normal.y>.34f) {
+            // Compress only the display tyre. Lower its hub by the same
+            // distance so neither the split LOD nor a crushed wing lifts it.
+            tireSag[i]=std::max(wheel.deflection,fitment_.wheel(i).minimumSag[lod]);
+            const auto displacement=hub-(mount-V3{0,wheel.springLength,0});
+            hub.y-=(tireSag[i]-wheel.deflection+
+                    rf::dot(rf::transformVector(pose,displacement),wheel.normal))/cosine;
         }
         hubs[i]=pose*rf::compose(hub)*turn({0,1,0},wheel.steer);
         if (twist>0.f) hubs[i]=hubs[i]*turn({0,0,1},(i%2?.19f:-.19f)*twist);
@@ -534,8 +545,8 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         if (part.corner>=0) {
             const unsigned corner=unsigned(part.corner);
             draw.modelMatrix=part.rotates?rotating[corner]:hubs[corner];
-            if (part.gpu->materialName=="Tire" && !wheels.empty())
-                draw.tireContact={car.radius(corner<2),wheels[corner].deflection};
+            if (!wheels.empty() && (part.gpu->materialName=="Tire" || part.gpu->materialName=="Tyre"))
+                draw.tireContact={car.radius(corner<2),tireSag[corner]};
         } else if (group=="steering" && look.steering!=0.f) {
             if (!steering) {
                 const auto rotation=turn({0,0,1},steeringWheelAngle(look.steering));

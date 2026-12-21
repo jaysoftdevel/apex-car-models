@@ -521,10 +521,18 @@ static EngineAudioProfile readEngineProfile(const std::filesystem::path& directo
     for (auto& layer:profile.layers) {
         std::array<float,engineLayerLimit> levels{};
         std::size_t count=0;
-        for (const auto& peer:profile.layers)
-            if (peer.tone==layer.tone && peer.rms>.01f) levels[count++]=peer.rms;
+        // Keep the bounded set of peer levels sorted as it is collected.
+        for (const auto& peer:profile.layers) {
+            if (peer.tone!=layer.tone || !(peer.rms>.01f)) continue;
+            if (count>=levels.size()) throw std::runtime_error("Too many engine audio recordings");
+            std::size_t slot=count++;
+            while (slot && levels[slot-1]>peer.rms) {
+                levels[slot]=levels[slot-1];
+                --slot;
+            }
+            levels[slot]=peer.rms;
+        }
         if (count<2 || layer.rms<=.01f) continue;
-        std::sort(levels.begin(),levels.begin()+count);
         const float median=(levels[(count-1)/2]+levels[count/2])*.5f;
         layer.trim=rf::clamp(std::sqrt(median/layer.rms),.78f,1.24f);
     }
@@ -616,6 +624,24 @@ void VehicleAudio::setSampleRate(unsigned rate) {
     smoothPitch_=jsd::audio::smoothing(.024f,rate);
     smoothLoad_=jsd::audio::smoothing(.044f,rate);
     smoothPower_=jsd::audio::smoothing(.034f,rate);
+    // Broad body and fender resonances followed by narrower sheet-metal
+    // modes. Unit noise gain keeps the contact energy stable at other rates.
+    constexpr std::array hz{108.f,284.f,573.f,963.f,1727.f,3219.f};
+    constexpr std::array quality{2.1f,3.8f,5.3f,19.f,86.f,7.f};
+    static_assert(hz.size()==quality.size());
+    for (unsigned i=0;i<wallModes_.size();++i) {
+        const float angle=2.f*rf::pi*hz[i]*inverseRate_;
+        const float alpha=std::sin(angle)/(2.f*quality[i]);
+        const float inv=1.f/(1.f+alpha);
+        wallModes_[i]={2.f*std::cos(angle)*inv,(alpha-1.f)*inv,std::sqrt(alpha*inv)};
+    }
+    wall_={};
+    wallAttack_=jsd::audio::smoothing(.005f,rate);
+    wallRelease_=jsd::audio::smoothing(.014f,rate);
+    wallImpactDecay_=1.f-jsd::audio::smoothing(.035f,rate);
+    wallRidgeDecay_=1.f-jsd::audio::smoothing(.011f,rate);
+    wallScratchDecay_=1.f-jsd::audio::smoothing(.0016f,rate);
+    wallBend_=2.f*(1.f-std::cos(2.f*rf::pi*hz[4]*inverseRate_));
     airSlow_=jsd::audio::OnePole::coefficient(360.f,rate);
     airFast_=jsd::audio::OnePole::coefficient(3900.f,rate);
     combustionDrift_=jsd::audio::OnePole::coefficient(8.f,rate);
@@ -827,6 +853,21 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
         target.scrape=spatial(car.scrapePosition-physics.listener,right,16.f,
             audibleRange*detail*.51f*ease(.55f,18.f,car.scrapeSpeed)*transmission);
     }
+    // Frictional work per second scales with normal load and slip speed.
+    // Soft compression keeps hard scrapes audible alongside the engine.
+    const auto& wall=physics.wall;
+    frame.wall.brightness=(1.f-.35f*unit(wall.wetness))*(physics.cabin?.40f:1.f);
+    if (wall.slipMps>.65f && wall.load>0.f) {
+        const auto relative=wall.point-physics.listener;
+        const float speed=std::clamp(finite(wall.slipMps),0.f,140.f);
+        const float work=speed*unit(wall.load);
+        const float amount=std::sqrt(work/(work+12.f))*ease(.65f,3.f,speed)*
+            (1.f-ease(28.f,60.f,rf::length(relative)));
+        frame.wall.gain=spatial(relative,right,16.f,amount*(physics.cabin?.82f:1.f));
+        frame.wall.slipMps=speed;
+        frame.wall.load=unit(wall.load);
+        frame.wall.metal=unit(wall.metal);
+    }
     mailbox_.publish(frame);
     for (unsigned i=0;i<liftCount;++i) push(lifts[i]);
 
@@ -838,7 +879,7 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
         const auto pan=spatial(relative,right,22.f,gain*(1.f-ease(30.f,55.f,rf::length(relative))));
         if (level(pan)<.003f) continue;
         const float pitch=1.f+.05f*noiseSample(impactNoise_);
-        push({&effect(id),pan,pitch,physics.generation});
+        push({&effect(id),pan,pitch,physics.generation,hit.wallMetal});
     }
     for (const auto& hit:physics.roadside) {
         if (!(hit.energy>0.f) || !std::isfinite(hit.energy)) continue;
@@ -895,6 +936,10 @@ bool VehicleAudio::pop(Event& event) noexcept {
 }
 
 void VehicleAudio::play(Event event) noexcept {
+    if (event.wallMetal>=0.f && level(event.gain)>level(wall_.strike)) {
+        wall_.strike=event.gain;
+        wall_.struckMetal=unit(event.wallMetal);
+    }
     if (!event.pcm || event.pcm->samples.empty()) return;
     const auto& pcm=*event.pcm;
     for (auto& voice:hits_) if (!voice.pcm || voice.voice.finished(*voice.pcm)) {
@@ -1228,6 +1273,84 @@ void VehicleAudio::mixHits(std::span<float> stereo) noexcept {
     }
 }
 
+void VehicleAudio::mixWall(std::span<float> stereo) noexcept {
+    auto& w=wall_;
+    auto& slide=w.slide;
+    const auto& aim=targets_.wall;
+    const bool touching=level(aim.gain)>audible;
+    if (!touching && level(slide.gain)<audible && level(w.strike)<audible) return;
+    if (level(slide.gain)<audible && touching) {
+        slide.slipMps=aim.slipMps;
+        slide.metal=aim.metal;
+        slide.load=aim.load;
+    }
+    if (level(slide.gain)<audible) slide.brightness=aim.brightness;
+    for (std::size_t i=0;i+1<stereo.size();i+=2) {
+        smooth(slide.gain,aim.gain,touching?wallAttack_:wallRelease_);
+        smooth(slide.brightness,aim.brightness,smoothPitch_);
+        if (touching) {
+            smooth(slide.slipMps,aim.slipMps,smoothGain_);
+            smooth(slide.load,aim.load,smoothGain_);
+            smooth(slide.metal,aim.metal,smoothPitch_);
+            // Sample surface features by distance, not time. A long scrape
+            // traverses irregular seams and much finer asperities between them.
+            const float dx=slide.slipMps*inverseRate_;
+            w.ridgeLeft-=dx;
+            w.scratchLeft-=dx;
+            if (w.ridgeLeft<=0.f) {
+                w.ridgeLeft+=3.14f+2.67f*noiseSample(w.random);
+                w.ridge=.76f+.62f*noiseSample(w.random);
+                w.flexTarget=.24f*noiseSample(w.random);
+            }
+            if (w.scratchLeft<=0.f) {
+                w.scratchLeft+=.156f+.134f*noiseSample(w.random);
+                const float bite=noiseSample(w.random);
+                w.scratch=bite*bite;
+            }
+        }
+        w.ridge*=wallRidgeDecay_;
+        w.scratch*=wallScratchDecay_;
+        smooth(w.flex,w.flexTarget+.19f*slide.load-.08f,smoothPitch_);
+
+        // All six modes share one excitation. The two zeros of each
+        // band-pass remove DC and suppress the top octave of digital hiss.
+        const float noise=noiseSample(w.random);
+        const float delta=noise-w.older;
+        w.older=w.previous;
+        w.previous=noise;
+        for (unsigned k=0;k<wallModes_.size();++k) {
+            const auto& m=wallModes_[k];
+            // A resonant steel edge bends slightly as the contact moves.
+            const float resonance=k==4?m.a-wallBend_*w.flex:m.a;
+            const float next=resonance*w.y1[k]+m.b*w.y2[k]+m.drive*delta;
+            w.y2[k]=w.y1[k];
+            w.y1[k]=next;
+        }
+        const auto& y=w.y1;
+        const float speed=rf::clamp(slide.slipMps*.023f);
+        const float body=.112f*y[0]+.107f*y[1];
+        const float grit=.092f*y[2]+.051f*y[5];
+        const float ring=.096f*y[3]+.078f*y[4];
+        const float rasp=(.28f+.50f*speed+1.25f*w.scratch+.46f*w.ridge)*grit;
+        const float steel=slide.metal*(.23f+1.27f*slide.load+2.15f*w.ridge)*ring;
+        const float grind=(.59f+1.42f*w.ridge)*(1.f-.28f*slide.metal)*body+
+            slide.brightness*(rasp+steel);
+        // The impact sample carries the low thump. Add a shorter crack
+        // and a decaying panel rattle at the actual impact position.
+        const float crack=.63f*body+slide.brightness*
+            ((.65f+1.31f*level(w.strike))*grit+(.43f+w.struckMetal)*ring);
+        stereo[i]+=grind*slide.gain.left+crack*w.strike.left;
+        stereo[i+1]+=grind*slide.gain.right+crack*w.strike.right;
+        w.strike=scale(w.strike,wallImpactDecay_);
+        if (!touching && level(slide.gain)<audible && level(w.strike)<audible) {
+            const auto seed=w.random;
+            w={};
+            w.random=seed;
+            break;
+        }
+    }
+}
+
 void VehicleAudio::mixPlayerHorn(std::span<float> stereo) noexcept {
     if (level(playerHornGain_)<audible) {
         if (targets_.playerHornProfile>=playerHorns_.size()) {
@@ -1314,6 +1437,7 @@ void VehicleAudio::mix(std::span<float> stereo) noexcept {
     mailbox_.consume(targets_);
     if (voiceGeneration_!=targets_.generation) {
         voiceGeneration_=targets_.generation;
+        wall_={};
         acousticHistoryCount_=0u;
         acousticLow_={};
         acousticWet_=0.f;
@@ -1329,6 +1453,7 @@ void VehicleAudio::mix(std::span<float> stereo) noexcept {
         mixVehicle(voice,target,stereo);
     }
     mixHits(stereo);
+    mixWall(stereo);
     mixPlayerHorn(stereo);
     mixEnclosure(stereo);
     mixAmbient(stereo);

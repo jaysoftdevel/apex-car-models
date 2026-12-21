@@ -35,6 +35,70 @@ TireFeedback tireFeedback(const Wheel& wheel,const CarSpec& car,float servicePed
     };
 }
 
+namespace {
+// Use the same sample height and tyre footprint in the physics solver
+// and on a fresh spawn, including overlapping highway and street levels.
+float sampleSuspension(const TerrainSurface& track,V3 mount,V3 up,V3 direction,float radius,float tread,
+                       float maxLength,GroundSample& patch,V3& samplePoint) {
+    float length=up.y>.22f?(mount.y-track.elevationAt(mount))/up.y-radius:maxLength+1.f;
+    samplePoint=mount-up*(length+radius);
+    if (up.y>.22f && length<maxLength+.31f) {
+        const auto solve=[&] {
+            patch=track.tirePatch(samplePoint,direction,radius,tread);
+            samplePoint.y=patch.height;
+            length=(rf::dot(mount-samplePoint,patch.normal)-radius)/std::max(.30f,rf::dot(up,patch.normal));
+        };
+        solve();
+        const V3 footprint=mount-up*length-patch.normal*radius;
+        if (length<maxLength+.15f && rf::flatDistance(footprint,samplePoint)>.068f) {
+            samplePoint=footprint;
+            solve();
+        }
+    }
+    return length;
+}
+}
+
+void Vehicle::settleWheelContacts(const TerrainSurface& terrain) {
+    const auto& car=spec();
+    const auto basis=rf::compose(state.position,state.rotation);
+    const auto up=axis(basis,{0,1,0});
+    const float weight=car.operatingMass(fuel)*gravity;
+    for (unsigned i=0;i<wheels.size();++i) {
+        auto& wheel=wheels[i];
+        const bool front=i<2;
+        const float radius=car.radius(front),tread=car.tread(front);
+        const float rest=car.ride+setup.rideOffset+wheelMountHeight-radius;
+        const float limit=rest+.18f;
+        wheel.mount=rf::transformPoint(basis,car.wheelMount(i));
+        const auto forward=axis(basis,{std::sin(wheel.steer),0,std::cos(wheel.steer)});
+        GroundSample patch;
+        V3 point{};
+        const float length=missingWheel(i)?limit:
+            sampleSuspension(terrain,wheel.mount,up,forward,radius,tread,limit,patch,point);
+        wheel.grounded=length<limit && length>-.8f && up.y>.22f;
+        wheel.contactBlend=wheel.grounded?1.f:0.f;
+        wheel.normalLoad=wheel.compression=wheel.deflection=0.f;
+        wheel.springLength=limit;
+        wheel.normal={0,1,0};
+        wheel.contact=wheel.mount-up*(limit+radius);
+        if (!wheel.grounded) continue;
+        wheel.surface=patch.material;
+        wheel.contact=point;
+        wheel.normal=patch.normal;
+        const float load=weight*(front?car.frontWeight:1.f-car.frontWeight)*.5f;
+        const float rate=roadTires.verticalRate*tread/.265f;
+        const float coil=setup.spring*(front?1.04f:.96f)*(1.f-.20f*damage.tires[i]);
+        const float spring=coil*rate/(coil+rate);
+        wheel.compression=std::max(0.f,rest+load/spring-length);
+        wheel.normalLoad=std::min(load*5.7f,wheel.compression*spring);
+        wheel.deflection=std::min(.042f,wheel.normalLoad/rate);
+        wheel.springLength=std::max(std::max(.039f,rest-.135f),length)+wheel.deflection;
+    }
+    previousWheels_=wheels;
+    wheelTick_=0.f;
+}
+
 void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,float yawCorrection,float dt,
                          bool burnoutIntent) {
     const auto& s=spec();
@@ -74,22 +138,10 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
             continue;
         }
         const V3 direction=fwd*std::cos(wheel.steer)+side*std::sin(wheel.steer);
-        float length=up.y>.22f?(wheel.mount.y-track.elevationAt(wheel.mount))/up.y-radius:maxLength+1.f;
         GroundSample patch;
-        V3 samplePoint=wheel.mount-up*(length+radius);
-        if (up.y>.22f && length<maxLength+.31f) {
-            const auto solve=[&] {
-                patch=track.tirePatch(samplePoint,direction,radius,s.tread(front));
-                samplePoint.y=patch.height;
-                length=(rf::dot(wheel.mount-samplePoint,patch.normal)-radius)/std::max(.30f,rf::dot(up,patch.normal));
-            };
-            solve();
-            const V3 footprint=wheel.mount-up*length-patch.normal*radius;
-            if (length<maxLength+.15f && rf::flatDistance(footprint,samplePoint)>.068f) {
-                samplePoint=footprint;
-                solve();
-            }
-        }
+        V3 samplePoint{};
+        const float length=sampleSuspension(track,wheel.mount,up,direction,radius,s.tread(front),
+                                            maxLength,patch,samplePoint);
         rideDelta_[front?0:1]+=.5f*(length-stockLength);
         wheel.grounded=length<maxLength && length>-.8f && up.y>.22f;
         wheel.contactBlend=rf::mix(wheel.contactBlend,wheel.grounded?1.f:0.f,contactResponse);

@@ -76,6 +76,11 @@ struct VehicleAudioPhysics {
 struct ImpactAudioPhysics {
     rf::V3 position;
     float impulseNs{};
+    float wallMetal=-1.f; // Negative for ordinary crash events.
+};
+struct WallAudioPhysics {
+    rf::V3 point{};
+    float slipMps{},load{},metal{},wetness{};
 };
 struct HornAudioPhysics {
     rf::V3 position;
@@ -100,9 +105,14 @@ struct VehicleAudioFrame {
     std::optional<rf::V3> playerHorn{};
     std::span<const RoadsideAudioPhysics> roadside{};
     float enclosure{};
+    WallAudioPhysics wall{};
 };
 
 struct StereoGain { float left{},right{}; };
+struct WallMixState {
+    StereoGain gain;
+    float slipMps{},load{},metal{},brightness{};
+};
 struct TireMixState {
     StereoGain skid,brake;
     float pitch=1.f,brakePitch=1.f;
@@ -128,6 +138,7 @@ struct VehicleAudioSnapshot {
     StereoGain playerHorn;
     unsigned playerHornProfile=~0u;
     float enclosure{};
+    WallMixState wall{};
 };
 
 using AtomicVehicleState=jsd::audio::RealtimeSnapshot<VehicleAudioSnapshot>;
@@ -151,6 +162,7 @@ private:
         StereoGain gain;
         float pitch=1.f;
         std::uint32_t generation{};
+        float wallMetal=-1.f;
     };
     struct TireVoice {
         jsd::audio::PcmVoice skid,brake;
@@ -203,6 +215,17 @@ private:
         unsigned age{};
         std::uint32_t generation{};
     };
+    struct WallMode {
+        float a{},b{},drive{};
+    };
+    struct WallVoice {
+        WallMixState slide;
+        StereoGain strike;
+        float struckMetal{},ridge{},ridgeLeft{},scratch{},scratchLeft{},flex{},flexTarget{};
+        float previous{},older{};
+        std::array<float,6> y1{},y2{};
+        std::uint32_t random=0xf80126d9u;
+    };
 
     void push(Event) noexcept;
     bool pop(Event&) noexcept;
@@ -212,6 +235,7 @@ private:
     void updateEngineBands(VehicleVoice&,std::span<const EngineLoop>) const noexcept;
     void mixVehicle(VehicleVoice&,const VehicleMixState&,std::span<float>) noexcept;
     void mixHits(std::span<float>) noexcept;
+    void mixWall(std::span<float>) noexcept;
     void mixPlayerHorn(std::span<float>) noexcept;
     void mixAmbient(std::span<float>) noexcept;
     void mixEnclosure(std::span<float>) noexcept;
@@ -225,6 +249,9 @@ private:
     std::array<Event,eventCapacity> events_{};
     std::array<VehicleVoice,vehicleAudioCars> voices_{};
     std::array<HitVoice,16> hits_{};
+    WallVoice wall_;
+    std::array<WallMode,6> wallModes_{};
+    float wallAttack_{},wallRelease_{},wallImpactDecay_{},wallRidgeDecay_{},wallScratchDecay_{},wallBend_{};
     VehicleAudioSnapshot targets_{};
     std::array<EngineControls,vehicleAudioCars> controls_{};
     std::uint32_t controlGeneration_{};

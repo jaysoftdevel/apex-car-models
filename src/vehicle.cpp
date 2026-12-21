@@ -43,7 +43,9 @@ void Vehicle::place(jsd::PhysicsWorld& world,V3 ground,V3 forward) {
     const float yaw=std::atan2(forward.x,forward.z);
     const Quat rotation{0,std::sin(yaw*.5f),0,std::cos(yaw*.5f)};
     world.clearForces(body);
-    world.teleport(body,ground+V3{0,spec().ride+setup.rideOffset+.025f,0},rotation,true);
+    // Keep the physics safety gap under the chassis, not under the tyres.
+    const float placedHeight=spec().ride+setup.rideOffset+.025f;
+    world.teleport(body,ground+V3{0,placedHeight,0},rotation,true);
     previous=state=world.state(body);
     const auto oldWheels=wheels;
     wheels={};
@@ -51,7 +53,7 @@ void Vehicle::place(jsd::PhysicsWorld& world,V3 ground,V3 forward) {
     for (unsigned i=0;i<wheels.size();++i) {
         wheels[i].mount=rf::transformPoint(transform,localWheel(i));
         const float radius=spec().radius(i<2);
-        wheels[i].springLength=spec().ride+setup.rideOffset+wheelMountHeight-radius;
+        wheels[i].springLength=placedHeight+wheelMountHeight-radius;
         wheels[i].contact=wheels[i].mount-V3{0,wheels[i].springLength+radius,0};
         wheels[i].temperature=oldWheels[i].temperature;
         wheels[i].brakeHeat=oldWheels[i].brakeHeat;
@@ -145,12 +147,43 @@ std::array<Wheel,4> Vehicle::interpolatedWheels(float alpha) const {
         wheel.springLength=rf::mix(old.springLength,wheel.springLength,t);
         wheel.steer=rf::mix(old.steer,wheel.steer,t);
         wheel.deflection=rf::mix(old.deflection,wheel.deflection,t);
-        wheel.normal=rf::normalized(rf::mix(old.normal,wheel.normal,t));
+        if (old.grounded && wheel.grounded) {
+            wheel.normal=rf::normalized(rf::mix(old.normal,wheel.normal,t));
+            wheel.contact=rf::mix(old.contact,wheel.contact,t);
+        }
         wheel.contactBlend=rf::mix(old.contactBlend,wheel.contactBlend,t);
         // Use the signed step so wrapped angles still rotate correctly above half a turn per tick.
         wheel.angle-=(1.f-t)*wheel.omega*wheelTick_;
     }
     return pose;
+}
+std::array<Wheel,4> Vehicle::renderWheels(float alpha,const Mat4& chassis) const {
+    // The suspension was solved before the rigid-body step. Project only
+    // supported hubs onto that local road plane at the actual render pose.
+    // Avoid a second terrain query per wheel and never feed this back into
+    // grip, travel limits, or chassis motion.
+    auto result=interpolatedWheels(alpha);
+    const auto up=axis(chassis,{0,1,0});
+    const auto& car=spec();
+    for (unsigned i=0;i<result.size();++i) {
+        auto& wheel=result[i];
+        if (!wheel.grounded || missingWheel(i)) continue;
+        const float cosine=rf::dot(up,wheel.normal);
+        if (cosine<.3f || wheel.normal.y<.34f) continue;
+        wheel.mount=rf::transformPoint(chassis,car.wheelMount(i));
+        const float radius=car.radius(i<2);
+        const float length=(rf::dot(wheel.mount-wheel.contact,wheel.normal)-radius)/cosine;
+        const float rest=car.ride+setup.rideOffset+wheelMountHeight-radius;
+        if (length>rest+.18f) {
+            // A jump can start in the step immediately after the contact sample.
+            wheel.grounded=false;
+            wheel.springLength=rest+.18f;
+            wheel.deflection=0.f;
+            continue;
+        }
+        wheel.springLength=std::max(std::max(.039f,rest-.135f),length)+wheel.deflection/cosine;
+    }
+    return result;
 }
 void Vehicle::drivetrain(const Control& input,float dt) {
     const auto& s=spec();
@@ -226,7 +259,20 @@ void Vehicle::drivetrain(const Control& input,float dt) {
         fuel=rf::clamp(fuel-electricalWatts*dt/3.6e6f,0.f,s.tank);
         return;
     }
-    const float coupled=std::clamp(std::abs(drivenOmega*ratio)*radToRpm,s.idle,s.redline*1.04f);
+    // Sample the available dose before the governor. Basing headroom on last
+    // tick's delivered flow would lock the valve shut at the stock limiter.
+    const float fullDose=nitrousFlowKgPerSecond*dt;
+    float injection=0.f;
+    if (hasNitrous() && nitrousKg>0.f && fullDose>0.f && gear>0 && shiftTimer<=0.f &&
+        !disabled() && !input.reverse && input.overdrive>0.f) {
+        injection=std::min({overdrive,rf::clamp(input.overdrive),nitrousKg/fullDose})*
+            smoothStep(.38f,.69f,throttle);
+    }
+    // Leave shift points and lower-gear protection intact. Top gear may
+    // need the same temporary headroom as the electronic speed governor.
+    const float overrun=1.f+.05f*injection*smoothStep(20.f,40.f,longSpeed);
+    const float redline=gear==s.gearCount?s.redline*overrun:s.redline;
+    const float coupled=std::clamp(std::abs(drivenOmega*ratio)*radToRpm,s.idle,redline*1.04f);
     const float freeRpm=s.idle+throttle*(s.redline*.94f-s.idle);
     const float clutch=gear==0?0.f:driveEngagement*rf::clamp((std::abs(longSpeed)+.8f)/6.f);
     const float requested=rf::mix(freeRpm,coupled,clutch);
@@ -243,17 +289,12 @@ void Vehicle::drivetrain(const Control& input,float dt) {
         curve=rf::mix(1.f,rf::clamp(peakPowerTorque,0.f,1.f),rf::clamp((rpm-s.torqueRpm)/std::max(100.f,s.powerRpm-s.torqueRpm)));
     if (rpm>s.powerRpm)
         curve*=1.f-.13f*rf::clamp((rpm-s.powerRpm)/std::max(100.f,s.redline-s.powerRpm));
-    const float speedLimit=s.upgrades.speedLimit;
-    const float speedGovernor=speedLimit>0.f && gear>0?1.f-smoothStep(speedLimit-1.6f,speedLimit,longSpeed):1.f;
-    const float limiter=rf::clamp((s.redline*1.015f-rpm)/(s.redline*.045f))*speedGovernor;
+    const float speedLimit=s.upgrades.speedLimit*overrun;
+    const float speedGovernor=speedLimit>0.f && gear>0?1.f-smoothStep(speedLimit-1.6f*overrun,speedLimit,longSpeed):1.f;
+    const float limiter=rf::clamp((redline*1.015f-rpm)/(redline*.045f))*speedGovernor;
     const float engineBrake=ratio!=0.f && std::abs(longSpeed)>1.4f ? (17.f+30.f*r)*(1.f-throttle) : 0.f;
-    if (hasNitrous() && nitrousKg>0.f && gear>0 && shiftTimer<=0.f && !disabled() && !input.reverse && input.overdrive>0.f) {
-        const float demand=std::min(overdrive,rf::clamp(input.overdrive))*smoothStep(.38f,.69f,throttle)*limiter;
-        const float fuelRate=nitrousFlowKgPerSecond*dt;
-        const float used=std::min(nitrousKg,demand*fuelRate);
-        if (fuelRate>0.f) nitrousFlow=used/fuelRate;
-        nitrousKg-=used;
-    }
+    nitrousFlow=injection*limiter;
+    nitrousKg=std::max(0.f,nitrousKg-nitrousFlow*fullDose);
     if (setup.superchargerBoostBar>0.f) {
         const float boostRpm=factoryBoost>0.f?flatTorque:s.powerRpm;
         const float compressorSpeed=rf::mix(.54f,1.f,smoothStep(s.idle,boostRpm,rpm));
