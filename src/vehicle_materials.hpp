@@ -66,10 +66,14 @@ inline void paint(rf::gfx::Material& material,Color color,PaintResponse response
     material.wetness=.30f*water;
     material.wetnessVariation=.46f;
     material.dust=.46f*dust;
-    const float flake=(.73f+.68f*response.metallic)*(1.f-.57f*film);
+    const float metallic=rf::clamp(response.metallic);
+    const float flake=(.62f+1.25f*metallic)*(1.f-.57f*film)*(1.f-.28f*dust);
     // The renderer filters the grain at the pixel footprint. Sample it in
     // chassis space so highlights move with the car and match across panels.
-    material.detail={285.f,.025f*flake,.010f*flake,.024f*flake};
+    // Pearl and metallic flakes are mostly visible as roughness variation.
+    // The coarser coat texture remains visible at chase camera distances.
+    material.detail={rf::mix(232.f,158.f,metallic),.041f*flake,.016f*flake,
+                     .057f*flake+.055f*droplets+.06f*dust};
     material.probeReflectionsOnly=true;
 }
 
@@ -98,7 +102,11 @@ inline void rubber(rf::gfx::Material& material,float wetness,float dirt) {
     material.wetness=.21f*rf::clamp(wetness);
     material.dust=.32f*rf::clamp(dirt);
     material.indirectSpecular=.73f;
-    material.detail={245.f,.13f,.073f,.115f};
+    // A damp sidewall has a broad sheen. Water fills the small rubber grain first.
+    const float sheen=rf::clamp(wetness)*(1.f-.5f*rf::clamp(dirt));
+    material.roughness-=.105f*sheen;
+    material.indirectSpecular+=.14f*sheen;
+    material.detail={178.f,.14f,.088f-.038f*sheen,.135f};
 }
 
 inline void carbon(rf::gfx::Material& material,float wetness,float dirt) {
@@ -107,7 +115,8 @@ inline void carbon(rf::gfx::Material& material,float wetness,float dirt) {
         material.roughness=rf::clamp(material.roughness+.03f,.25f,.56f);
     material.wetness=rf::clamp(wetness)*.29f;
     material.dust=rf::clamp(dirt)*.31f;
-    material.anisotropy=.34f;
+    material.anisotropy=.43f;
+    material.detail={214.f,.040f,.016f,.085f};
     if (material.clearcoat>.35f) {
         material.probeReflectionsOnly=true;
         material.clearcoatRoughness=std::max(.14f,material.clearcoatRoughness);

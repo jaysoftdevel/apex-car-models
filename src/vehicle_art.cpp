@@ -263,7 +263,11 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         material.wetness=rf::clamp(look.wetness)*(front?.085f:.22f);
         // Keep clear panes transparent and let the reflected highlight respond
         // to the same moisture and surface contamination as the bodywork.
-        material.roughness+=.052f*vehicle_material::lampCoverResponse(look.wetness,look.dirt,1.f).surfaceHaze;
+        const float haze=vehicle_material::lampCoverResponse(look.wetness,look.dirt,1.f).surfaceHaze;
+        material.roughness+=.062f*haze;
+        // Less water on the swept windscreen than the side and roof glass.
+        const float beads=rf::clamp(look.wetness)*(front?.26f:1.f);
+        material.detail={119.f,.018f*haze,.022f*beads,.13f*beads+.085f*haze};
         material.probeReflectionsOnly=true;
         if (smokedCanopy) {
             material.albedo.r*=.63f;
@@ -327,12 +331,22 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         material.emissive={intensity,intensity*.84f,intensity*.59f,1};
     } else if (name=="Wheel spokes" || name=="Wheel lips" || name=="Wheel barrels" || name=="Brake steel") {
         const bool rotor=name=="Brake steel";
-        material.anisotropy=rotor?.59f:.40f;
+        const bool lip=name=="Wheel lips";
+        material.anisotropy=rotor?.63f:lip?.48f:.28f;
+        const float dust=rf::clamp(look.dirt);
+        if (rotor || lip) {
+            material.roughness=(rotor?.365f:.216f)+.11f*dust;
+            material.metallic=rotor?.82f:.90f;
+        }
         material.detail=rotor?gfx::MaterialDetail{310.f,.035f,.008f,.080f}:
             gfx::MaterialDetail{260.f,.040f,.009f,.044f};
         material.dust=look.dirt*(rotor?.17f:.24f);
         material.wetness=look.wetness*.16f;
-        if (!rotor) vehicle_material::installedRims(material,look.style);
+        if (!rotor) {
+            vehicle_material::installedRims(material,look.style);
+            material.clearcoatRoughness=(lip?.14f:.205f)+.09f*dust;
+            material.probeReflectionsOnly=true;
+        }
     }
     const bool rearCover=part.optics==OpticalSurface::TailCover;
     if (name=="Tail lens" || name=="Stop lens" || name=="Reverse lens" || rearCover) {
