@@ -174,14 +174,14 @@ std::array<Wheel,4> Vehicle::renderWheels(float alpha,const Mat4& chassis) const
         const float radius=car.radius(i<2);
         const float length=(rf::dot(wheel.mount-wheel.contact,wheel.normal)-radius)/cosine;
         const float rest=car.ride+setup.rideOffset+wheelMountHeight-radius;
-        if (length>rest+.18f) {
+        if (length>rest+car.reboundTravel()) {
             // A jump can start in the step immediately after the contact sample.
             wheel.grounded=false;
-            wheel.springLength=rest+.18f;
+            wheel.springLength=rest+car.reboundTravel();
             wheel.deflection=0.f;
             continue;
         }
-        wheel.springLength=std::max(std::max(.039f,rest-.135f),length)+wheel.deflection/cosine;
+        wheel.springLength=std::max(std::max(.039f,rest-car.bumpTravel()),length)+wheel.deflection/cosine;
     }
     return result;
 }
@@ -332,7 +332,7 @@ void Vehicle::apply(jsd::PhysicsWorld& world,const TerrainSurface& track,const C
     impactFlash=std::max(0.f,impactFlash-dt*1.7f);
     drivetrain(input,dt);
     const bool burnoutIntent=input.throttle>.86f && input.brake>.86f && !input.reverse && input.handbrake<.05f;
-    suspension(world,track,correction,dt,burnoutIntent);
+    suspension(world,track,correction,dt,burnoutIntent,input.reuseDistantPatch);
     aerodynamics(world,basis,up,dt,wind);
     underbody(world,track,basis,up);
 
@@ -391,12 +391,14 @@ float Vehicle::controlSteering(const Control& input,V3 forward,V3 side,V3 up,flo
     const float requestedInput=rf::clamp(input.steer,-1.f,1.f);
     // Digital keys get a progressive rack request at speed. Neutral goes straight to the return spring.
     if (input.digitalSteering && requestedInput!=0.f) {
-        const float rate=rf::mix(26.f,8.2f,smoothStep(7.f,45.f,travel));
+        const float rate=rf::mix(26.f,6.1f,smoothStep(7.f,45.f,travel));
         keySteering_=approach(keySteering_,requestedInput,keySteering_*requestedInput<0.f?rate*1.86f:rate,dt);
     } else {
         keySteering_=requestedInput;
     }
-    const float steerInput=keySteering_;
+    // Give short corrections more resolution without losing full lock.
+    const float steerInput=keySteering_*(1.f-.18f*highSpeed*(1.f-std::abs(keySteering_))*
+        (1.f-smoothStep(.045f,.115f,std::abs(slip))));
     const float steeringDemand=smoothStep(.022f,.29f,std::abs(steerInput));
     const float pedal=rf::clamp(input.throttle);
     if (hasNitrous() && nitrousKg>0.f && !disabled()) {
@@ -431,7 +433,7 @@ float Vehicle::controlSteering(const Control& input,V3 forward,V3 side,V3 up,flo
     const float nominal=steerInput*rack;
     const float maxYaw=lateralLimit/std::max(8.f,travel);
     const float driverYaw=rf::clamp(longitudinal*std::tan(nominal)/s.wheelbase,-maxYaw,maxYaw);
-    const float allowedSlip=rf::mix(.044f,.33f,driftBlend);
+    const float allowedSlip=rf::mix(.044f-highSpeed*(.005f+.006f*reducedGrip),.33f,driftBlend);
     const float slipError=std::copysign(std::max(0.f,std::abs(slip)-allowedSlip),slip);
     const float driftYaw=rf::mix(driverYaw,-std::copysign(maxYaw*.59f,slip),driftBlend*slide*.78f);
     // As the driver releases the rack, use light differential braking to settle yaw and sideslip.
@@ -443,14 +445,15 @@ float Vehicle::controlSteering(const Control& input,V3 forward,V3 side,V3 up,flo
     const float excess=yaw-desired;
     const float risk=std::max(smoothStep(allowedSlip,allowedSlip+.12f,std::abs(slip)),
         smoothStep(maxYaw+.13f,maxYaw+.72f,std::abs(yaw))*(1.f-driftBlend));
-    const float recovery=realign*smoothStep(.037f,.32f,std::abs(excess))*.60f;
+    const float recovery=realign*smoothStep(.029f,.30f,std::abs(excess))*(.60f+.13f*highSpeed);
     const float correction=contact*std::max(recovery,risk*smoothStep(.07f,.66f,std::abs(excess)));
     stability=correction;
 
     const float frontFlow=std::atan2(lateral+yaw*(s.axlePosition(true)-s.massCenter()),std::max(2.5f,longitudinal));
     const float counter=std::max(0.f,std::copysign(1.f,slip)*steerInput);
     // Leave room to countersteer and recover large slides. Ordinary steering returns to centre on release.
-    const float flowControl=contact*slide*(1.f-.09f*driftBlend);
+    const float incipient=smoothStep(.022f,.11f,std::abs(slip))*highSpeed*(1.f-driftBlend);
+    const float flowControl=contact*std::max(slide,.46f*incipient)*(1.f-.09f*driftBlend);
     const float extra=flowControl*rf::clamp(std::abs(slip)*.22f,0.f,.081f)*counter;
     const float largeSlide=smoothStep(.11f,.21f,std::abs(slip));
     const float assistance=std::max({driftInput,driftBlend,largeSlide,highSpeed*.88f});
@@ -481,7 +484,7 @@ float Vehicle::controlSteering(const Control& input,V3 forward,V3 side,V3 up,flo
         // A collision or a lane change must not pull the car back across traffic.
         if (std::abs(offset)>1.5f) course_={};
         else {
-            const float centring=1.14f*across+.98f*rf::clamp(offset,-.9f,.9f);
+            const float centring=1.32f*across+1.12f*rf::clamp(offset,-.9f,.9f);
             const float correctionAngle=.63f*slip-.235f*yaw-centring/travel;
             const float assist=confidence*smoothStep(18.f,36.f,longitudinal);
             neutralTrim=rf::mix(neutralTrim,rf::clamp(correctionAngle,-.025f,.025f),assist);

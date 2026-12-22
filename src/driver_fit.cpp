@@ -17,6 +17,7 @@ constexpr std::array seats{
     std::pair{productionCar,SeatProfile{-.204f,.102f}},
     std::pair{careerStarterCar,SeatProfile{-.105f,.205f}},
     std::pair{CarClass::GritlineLorry,SeatProfile{1.98f,.12f}},
+    std::pair{CarClass::Portliner,SeatProfile{3.21f,.12f}},
     std::pair{CarClass::QuarryRs,SeatProfile{-.189f,.085f}},
     std::pair{CarClass::Ironwood57,SeatProfile{-.234f,.361f}},
     std::pair{CarClass::MeridianR6,SeatProfile{.047f,.343f}},
@@ -112,7 +113,7 @@ DriverFit::Rim fitRim(CarClass model,jsd::SceneAsset& asset,const WheelPlane& me
     // The top of the rim leans away from the driver. A lorry has a more
     // reclined steering column, and the Foundry's quick release brings its
     // rim further back along the column.
-    const float rake=model==CarClass::GritlineLorry?.53f:std::clamp(measured.rake,.21f,.54f);
+    const float rake=(model==CarClass::GritlineLorry || model==CarClass::Portliner)?.53f:std::clamp(measured.rake,.21f,.54f);
     const auto tilt=wheelTilt(rake);
     auto center=measured.center;
     const float extension=model==CarClass::FoundryGt?.113f:0.f;
@@ -206,7 +207,7 @@ DriverFit alignCockpit(CarClass model,jsd::SceneAsset& asset,const VehicleFitmen
         const float station=anchors[index].station;
         const float heelStation=index<2u?std::clamp(hub.z+.25f,station+.53f,station+.86f):
             std::min(station+.54f,front.station-.30f);
-        const bool lorry=model==CarClass::GritlineLorry;
+        const bool lorry=(model==CarClass::GritlineLorry || model==CarClass::Portliner);
         cushions[index]=HeightSample{offsets[index],station,lorry?.47f:.15f};
         for (unsigned side=0;side<2u;++side)
             heels[index][side]=HeightSample{offsets[index]+(side==0u?-heelWidth:heelWidth),

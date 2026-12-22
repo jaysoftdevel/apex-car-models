@@ -1,4 +1,5 @@
 #include "vehicle_art.hpp"
+#include "installed_finishes.hpp"
 #include "vehicle_shadow.hpp"
 #include "scene/rear_glass.hpp"
 #include "scene/registration.hpp"
@@ -70,7 +71,7 @@ jsd::SceneAsset loadVehicleAsset(CarClass car) {
     const auto path=rf::executableDirectory()/"assets"/"vehicles"/(std::string(vehicleAssetStem(car))+".glb");
     auto asset=jsd::loadGltf(path,{},jsd::MeshStorage::Indexed);
     sealAlbedoMaps(asset);
-    scene_detail::finishRegistration(asset,unsigned(car));
+    scene_detail::finishRegistration(asset,unsigned(playableCar(car)?CarClass::FoundryGt:car));
     if (car==CarClass::FoundryGt) scene_detail::bakeFoundryRearGlass(asset);
     return asset;
 }
@@ -111,6 +112,8 @@ bool brittleSurface(const gfx::Material& material,std::string_view name) {
 
 VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car)
     : VehicleArt(renderer,car,loadVehicleAsset(car)) {}
+
+jsd::SceneAsset VehicleArt::prepareAsset(CarClass car) { return loadVehicleAsset(car); }
 
 VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asset)
     : renderer_(renderer),car_(car),fitment_(car,asset),
@@ -229,23 +232,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     material.castLocalShadow=false;
     material.surfaceWorld=false;
     if (name.starts_with("Paint")) {
-        auto paint=look.paint;
-        auto response=paintResponse(look.style.paint,vehicle_material::factoryPaint(material));
-        const auto panel=part.panel;
-        const auto kit=panel==CrashPart::Hood?look.style[BodyPart::Hood]:
-            panel==CrashPart::FrontBumper?look.style[BodyPart::FrontBumper]:
-            panel==CrashPart::RearBumper?look.style[BodyPart::RearBumper]:0u;
-        if (kit && kit<bodyOptionCount) {
-            constexpr std::array finishes{PaintResponse{.04f,.52f,.40f,.35f},
-                PaintResponse{.12f,.31f,.70f,.20f},PaintResponse{.28f,.22f,.91f,.14f}};
-            constexpr std::array hoodColors{Color{.10f,.12f,.13f,1.f},Color{.075f,.090f,.105f,1.f},
-                Color{.085f,.096f,.104f,1.f}};
-            const float shade=std::array{.54f,.80f,.94f}[kit-1u];
-            paint=panel==CrashPart::Hood?hoodColors[kit-1u]:Color{paint.r*shade,paint.g*shade,paint.b*shade,paint.a};
-            response=finishes[kit-1u];
-            if (panel==CrashPart::Hood && kit==3u) response={.20f,.43f,.57f,.24f};
-        }
-        vehicle_material::paint(material,paint,response,look.wetness,look.dirt);
+        vehicle_material::installedPaint(material,look.paint,look.style,part.panel,look.wetness,look.dirt);
     } else if (name=="Satin alloy" || name=="Chrome") {
         const bool brushed=name=="Satin alloy";
         material.roughness=(brushed?.295f:.142f)+rf::clamp(look.dirt)*.145f;
@@ -285,16 +272,8 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
             material.albedo.a=roof?.40f:.235f;
             material.roughness=std::max(material.roughness,roof?.135f:.105f);
         }
-        const unsigned tint=look.style[BodyPart::Tint];
-        if (part.optics==OpticalSurface::SideGlass && tint && tint<bodyOptionCount) {
-            const bool rear=part.panel==CrashPart::RearWindow;
-            const float transmission=std::array{.86f,.69f,rear?.42f:.77f}[tint-1u];
-            const float opacity=std::array{.065f,.13f,rear?.27f:.095f}[tint-1u];
-            material.albedo.r*=transmission*(tint==2u?.91f:1.f);
-            material.albedo.g*=transmission;
-            material.albedo.b*=transmission;
-            material.albedo.a=std::min(.51f,material.albedo.a+opacity);
-        }
+        if (part.optics==OpticalSurface::SideGlass)
+            vehicle_material::installedTint(material,look.style,part.panel==CrashPart::RearWindow);
     } else if (name=="Head projector" || name=="Head cover" || name=="Daytime ring") {
         const auto lamp=headlightTint();
         const auto cover=vehicle_material::lampCoverResponse(look.wetness,look.dirt,lampOutput);
@@ -330,10 +309,12 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     } else if (name=="Tail lens") {
         // A red core should remain distinguishable from the brake and
         // indicator optics after the display shoulder compresses highlights.
-        const float intensity=(.28f*look.headlight*look.tailLampGain+look.rearLampFill+1.87f*look.brake)*lampOutput;
+        const float intensity=(.28f*look.headlight*look.tailLampGain+look.rearLampFill+1.87f*look.brake*look.brakeLampGain)*lampOutput;
+        material.temporalReactive=look.brake>.01f;
         material.emissive={intensity,intensity*.032f,intensity*.012f,1};
     } else if (name=="Stop lens") {
-        const float intensity=2.40f*look.brake*lampOutput;
+        const float intensity=2.40f*look.brake*look.brakeLampGain*lampOutput;
+        material.temporalReactive=look.brake>.01f;
         material.emissive={intensity,intensity*.044f,intensity*.018f,1};
     } else if (name=="Indicator lens") {
         const unsigned side=part.panel==CrashPart::RightHeadlight || part.panel==CrashPart::RightTaillight?1u:0u;
@@ -351,15 +332,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
             gfx::MaterialDetail{260.f,.040f,.009f,.044f};
         material.dust=look.dirt*(rotor?.17f:.24f);
         material.wetness=look.wetness*.16f;
-        const unsigned finish=look.style[BodyPart::Rims];
-        if (!rotor && finish && finish<bodyOptionCount) {
-            constexpr std::array colors{Color{.16f,.18f,.20f,1.f},Color{.62f,.66f,.69f,1.f},
-                Color{.61f,.41f,.225f,1.f}};
-            material.albedo=colors[finish-1u];
-            material.roughness=std::array{.39f,.27f,.32f}[finish-1u];
-            material.metallic=std::array{.38f,.76f,.60f}[finish-1u];
-            material.clearcoat=.32f;
-        }
+        if (!rotor) vehicle_material::installedRims(material,look.style);
     }
     const bool rearCover=part.optics==OpticalSurface::TailCover;
     if (name=="Tail lens" || name=="Stop lens" || name=="Reverse lens" || rearCover) {
@@ -441,12 +414,15 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         Wheel wheel{};
         wheel.springLength=rest;
         if (!wheels.empty()) wheel=wheels[i];
-        const float twist=look.damage?rf::clamp((look.damage->tires[i]-.18f)*1.22f):0.f;
         auto hub=mount-V3{0,wheel.springLength,0};
-        if (twist>0.f && !marks.empty()) {
+        // A worn tread reduces grip but cannot bend a hub. Only deform a
+        // wheel where the saved impact actually crushed its wheel well.
+        const auto well=hub+V3{0,.42f*car.radius(i<2),car.massCenter()};
+        const float twist=look.damage && !marks.empty()?
+            rf::clamp((rf::length(look.damage->dentAt(well,.42f))-.018f)*6.f):0.f;
+        if (twist>0.f) {
             // Shift a damaged suspension towards its crushed wheel well while
             // retaining ground clearance and the physical tire contact shape.
-            const auto well=hub+V3{0,.42f*car.radius(i<2),car.massCenter()};
             const auto offset=gfx::deformSurfacePoint(well,marks)-well;
             hub=hub+V3{rf::clamp(offset.x*.52f,-.15f,.15f),rf::clamp(offset.y*.18f,-.045f,.045f),
                 rf::clamp(offset.z*.52f,-.16f,.16f)}*twist;

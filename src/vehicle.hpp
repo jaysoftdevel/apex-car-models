@@ -9,7 +9,7 @@ namespace relay {
 enum class CarClass { Boss302, GtrR35, ChallengerHellcat, AcuraNsx, Chiron300Plus, AudiTtRs, CorvetteC7, SupraA90, Nissan350z, ClassicHatchback, AudiRs7, HondaPrelude, ToyotaCorolla, HondaCivicFk8, PorscheCarrera2, NissanSkylineR34, TeslaModelSP100d, Nissan300zx, PorscheCaymanGt4, MercedesAmgGtR, SupraA80,
     QuarryRs, Ironwood57, MeridianR6, VeloraGt, CipherGt, ArgentX10, VesperR, EmberlineS, CalderaR, FoundryGt,
     AsterGts=51, Count,
-    GritlineCompact, GritlineSedan, GritlineWagon, GritlineRoadster, GritlineVan, GritlinePickup, GritlineLorry, ModelCount };
+    GritlineCompact, GritlineSedan, GritlineWagon, GritlineRoadster, GritlineVan, GritlinePickup, GritlineLorry, Portliner, ModelCount };
 inline constexpr auto productionCar=CarClass::HondaPrelude;
 inline constexpr auto careerStarterCar=CarClass::ClassicHatchback;
 // Count is the persistent catalog boundary. Traffic-only IDs never enter player saves.
@@ -91,6 +91,9 @@ struct CarSpec {
     std::string_view selectorName;
     bool electric=false; // Stored energy and capacity use kWh for electric drive.
     constexpr float operatingMass(float energy) const { return mass+(electric?0.f:energy*.745f); }
+    // Long-wheelbase rigids need extra articulation over crests and on bank transitions.
+    constexpr float bumpTravel() const { return wheelbase>5.f?.21f:.135f; }
+    constexpr float reboundTravel() const { return wheelbase>5.f?.23f:.18f; }
     constexpr float axlePosition(bool front) const { return length*.5f-frontOverhang-(front?0.f:wheelbase); }
     constexpr float massCenter() const { return axlePosition(false)+wheelbase*frontWeight; }
     constexpr float track(bool front) const { return axleTrack[front?0:1]; }
@@ -169,6 +172,7 @@ struct Control {
     float overdrive{};
     bool digitalSteering{};
     bool holdAtRest{};
+    bool reuseDistantPatch{}; // Ambient cars only, for one short suspension step.
 };
 struct Wheel {
     V3 mount{}, contact{}, normal{0,1,0};
@@ -302,7 +306,7 @@ public:
 private:
     void drivetrain(const Control&, float dt);
     float controlSteering(const Control&,V3 forward,V3 side,V3 up,float dt);
-    void suspension(jsd::PhysicsWorld&,const TerrainSurface&,float yawCorrection,float dt,bool burnoutIntent);
+    void suspension(jsd::PhysicsWorld&,const TerrainSurface&,float yawCorrection,float dt,bool burnoutIntent,bool reusePatch);
     void aerodynamics(jsd::PhysicsWorld&, const Mat4&, V3 up, float dt,V3 wind);
     void underbody(jsd::PhysicsWorld&, const TerrainSurface&, const Mat4&, V3 up);
     std::array<float,2> rideDelta_{};

@@ -178,6 +178,7 @@ constexpr std::array trafficBodies{
     TrafficBody{"Gritline Van","CARGO VAN","gritline-van",4.488f,1.581f,2.682f,1325.f,.573f,.91f},
     TrafficBody{"Gritline Pickup","PICKUP","gritline-pickup",4.370f,1.323f,2.663f,1278.f,.587f,.80f},
     TrafficBody{"Gritline Freight 65","BOX LORRY","gritline-lorry",6.65f,2.95f,3.78f,3690.f,.46f,3.31f},
+    TrafficBody{"Gritline Portliner 90","CONTAINER CARRIER","gritline-portliner",8.94f,3.70f,5.66f,8200.f,.44f,4.91f},
 };
 constexpr auto firstTrafficVariant=unsigned(CarClass::GritlineCompact);
 static_assert(firstTrafficVariant+trafficBodies.size()==carModelCount);
@@ -203,7 +204,7 @@ constexpr auto trafficSpecs=[] {
         spec.dragArea=body.drag;
         spec.spring*=spec.mass/classicHatchback.mass;
         spec.brakeTorque*=spec.mass/classicHatchback.mass;
-        if (body.category=="BOX LORRY") {
+        if (body.category=="BOX LORRY" || body.category=="CONTAINER CARRIER") {
             spec.drivetrain="RWD / 4.8L TURBODIESEL / 6AT";
             spec.description="A two-axle box lorry used for urban deliveries and airport freight.";
             spec.width=2.24f;
@@ -235,6 +236,17 @@ constexpr auto trafficSpecs=[] {
             spec.aero.surfaces[AeroFront].coefficient=.091f;
             spec.aero.surfaces[AeroFloor].coefficient=.064f;
             spec.aero.surfaces[AeroDiffuser].coefficient=.063f;
+        }
+        if (body.category=="CONTAINER CARRIER") {
+            spec.drivetrain="RWD / 8.9L TURBODIESEL / 6AT";
+            spec.description="Southhaven rigid carrier with a loaded 20 ft shipping container.";
+            spec.width=2.46f;
+            spec.frontOverhang=spec.length*.5f-3.17f;
+            spec.halfHeight=.70f;
+            spec.torque=1080.f;
+            spec.powerKw=245.f;
+            spec.tank=210.f;
+            spec.upgrades.speedLimit=88.f/3.6f;
         }
         result[i]=spec;
     }

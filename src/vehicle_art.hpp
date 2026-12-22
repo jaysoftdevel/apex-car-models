@@ -28,6 +28,7 @@ struct VehicleLook {
     float frontLampFill{};
     float rearLampFill{};
     bool stableShadow{};
+    float brakeLampGain=1.f;
 };
 
 class VehicleArt {
@@ -55,8 +56,10 @@ public:
     Color headlightTint() const;
     float lampOutput(const Damage&,unsigned side,bool front,unsigned level) const;
 
-private:
+    // File access and material preparation are CPU only. Upload on the render thread.
+    static jsd::SceneAsset prepareAsset(CarClass);
     VehicleArt(gfx::Renderer&,CarClass,jsd::SceneAsset);
+private:
     struct Part {
         const jsd::RigidModelPart* gpu{};
         CrashPart panel=CrashPart::Count;

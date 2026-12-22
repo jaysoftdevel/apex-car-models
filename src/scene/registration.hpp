@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <string_view>
+#include <string>
 
 namespace relay::scene_detail {
 
@@ -12,7 +14,26 @@ namespace relay::scene_detail {
 // bumper carries its lettering through damage, replays and reflections.
 inline void finishRegistration(jsd::SceneAsset& asset,unsigned serial) {
     constexpr int width=512, height=128;
+    // Where a vehicle has no enamel mesh, fit a rear-facing plate at
+    // the centreline of the fascia. Share both images across all LODs.
+    std::array<bool,3> hasPlate{};
+    const auto lod=[](std::string_view name) {
+        return name.size()>4 && name.starts_with("LOD") && name[4]=='/' &&
+               name[3]>='0' && name[3]<='2'?unsigned(name[3]-'0'):3u;
+    };
     int index=-1;
+    const auto install=[&](jsd::AssetMaterial plate) {
+        plate.name="Glassport registration";
+        plate.albedo=int(asset.images.size());
+        plate.emissive=plate.albedo+1;
+        plate.material.albedo={.84f,.86f,.87f,1.f};
+        plate.material.metallic=.078f;
+        plate.material.roughness=.38f;
+        plate.material.clearcoat=.32f;
+        plate.material.clearcoatRoughness=.24f;
+        index=int(asset.materials.size());
+        asset.materials.push_back(std::move(plate));
+    };
     for (const auto& node:asset.nodes) for (const int part:node.meshes) {
         auto& mesh=asset.meshes.at(part);
         if (mesh.material<0 || mesh.vertices.empty()) continue;
@@ -28,24 +49,45 @@ inline void finishRegistration(jsd::SceneAsset& asset,unsigned serial) {
         }
         const auto span=hi-lo;
         if (span.x<.19f || span.x>.57f || span.y<.048f || span.y>.19f || span.z>.052f) continue;
-        if (index<0) {
-            auto plate=base;
-            plate.name="Glassport registration";
-            plate.albedo=int(asset.images.size());
-            plate.emissive=plate.albedo+1;
-            plate.material.albedo={.84f,.86f,.87f,1.f};
-            plate.material.metallic=.078f;
-            plate.material.roughness=.38f;
-            plate.material.clearcoat=.32f;
-            plate.material.clearcoatRoughness=.24f;
-            index=int(asset.materials.size());
-            asset.materials.push_back(std::move(plate));
-        }
+        if (lod(node.name)<3) hasPlate[lod(node.name)]=true;
+        if (index<0) install(base);
         mesh.material=index;
         for (auto& vertex:mesh.vertices) {
             // The camera looks along +Z and its screen-right axis is -X.
             vertex.u=.006f+.988f*(hi.x-vertex.p.x)/span.x;
             vertex.v=.015f+.970f*(hi.y-vertex.p.y)/span.y;
+        }
+    }
+    for (unsigned level=0;level<3;++level) {
+        if (hasPlate[level]) continue;
+        float rear=0.f;
+        for (const auto& node:asset.nodes) if (lod(node.name)==level)
+            for (const auto part:node.meshes) for (const auto& v:asset.meshes.at(part).vertices)
+                if (std::abs(v.p.x)<.28f) rear=std::min(rear,v.p.z);
+        if (rear> -1.f) continue;
+        // The two commercial chassis carry a raised body on frame rails.
+        const float y=rear< -4.f?.27f:rear< -3.f?.10f:-.038f;
+        float z=0.f;
+        for (const auto& node:asset.nodes) if (lod(node.name)==level)
+            for (const auto part:node.meshes) for (const auto& v:asset.meshes.at(part).vertices)
+                if (std::abs(v.p.x)<.30f && std::abs(v.p.y-y)<.085f) z=std::min(z,v.p.z);
+        if (z>rear+.15f) z=rear;
+        z-=.010f;
+        if (index<0) install({});
+        auto& mount=asset.nodes.emplace_back();
+        mount.name="LOD"+std::to_string(level)+"/bumper_rear";
+        mount.meshes.push_back(int(asset.meshes.size()));
+        auto& face=asset.meshes.emplace_back();
+        face.material=index;
+        face.indices={0,1,2,0,2,3};
+        for (const auto corner:{0,1,2,3}) {
+            const bool right=corner>1, bottom=corner==1 || corner==2;
+            auto& v=face.vertices.emplace_back();
+            v.p={right?-.236f:.236f,y+(bottom?-.059f:.059f),z};
+            v.n={0,0,-1};
+            v.c={1,1,1,1};
+            v.u=right?.994f:.006f;
+            v.v=bottom?.985f:.015f;
         }
     }
     if (index<0) return;

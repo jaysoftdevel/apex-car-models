@@ -24,7 +24,8 @@ constexpr std::array rails{
     Rail{CarClass::VeloraGt,.121f,.17f,.63f,-.86f,-.171f},
     Rail{CarClass::FoundryGt,.288f,.095f,.657f,-.751f,.025f},
     Rail{careerStarterCar,.086f,.11f,.633f,-.635f,.161f},
-    Rail{CarClass::GritlineLorry,.086f,.21f,.75f,1.63f,2.28f}
+    Rail{CarClass::GritlineLorry,.086f,.21f,.75f,1.63f,2.28f},
+    Rail{CarClass::Portliner,.086f,.21f,.75f,2.86f,3.51f}
 };
 
 bool seatMaterial(std::string_view material,CarClass model) {
