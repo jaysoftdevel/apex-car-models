@@ -48,6 +48,7 @@ public:
     const VehicleLamp& lamp(VehicleLampKind kind,unsigned side,unsigned level) const {
         return lamps_[level][unsigned(kind)][side];
     }
+    const BrakeGeometry& brakes(unsigned level) const { return brakes_[level]; }
     V3 driverEye() const { return driver_.eyes; }
     const DriverFit& driverFit() const { return driver_; }
     const std::optional<std::array<V3,4>>& windshieldCorners() const { return windshieldCorners_; }
@@ -80,6 +81,7 @@ private:
     DriverFit driver_;
     std::optional<std::array<V3,4>> windshieldCorners_;
     VehicleLamps lamps_;
+    BrakeLenses brakes_;
     VehicleInternals internals_;
     jsd::GpuRigidModel model_;
     gfx::MeshId shellCaster_{},tyreCaster_{};

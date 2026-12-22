@@ -120,6 +120,7 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
       driver_(alignCockpit(car,asset,fitment_)),
       windshieldCorners_(scene_detail::frontGlassCorners(asset,carSpec(car).massCenter())),
       lamps_(readVehicleLamps(asset,carSpec(car).massCenter())),
+      brakes_(readBrakeLenses(asset,carSpec(car).massCenter())),
       internals_(renderer,carSpec(car),asset),
       model_(renderer,vehicle_shadow::withCasters(std::move(asset),fitment_.body().min.z,fitment_.body().max.z),
              profile.deferred,jsd::RigidTextureStorage::Compressed) {
@@ -313,9 +314,9 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     } else if (name=="Tail lens") {
         // A red core should remain distinguishable from the brake and
         // indicator optics after the display shoulder compresses highlights.
-        const float intensity=(.28f*look.headlight*look.tailLampGain+look.rearLampFill+1.87f*look.brake*look.brakeLampGain)*lampOutput;
+        const float intensity=(.28f*look.headlight*look.tailLampGain+look.rearLampFill+2.18f*look.brake*look.brakeLampGain)*lampOutput;
         material.temporalReactive=look.brake>.01f;
-        material.emissive={intensity,intensity*.032f,intensity*.012f,1};
+        material.emissive={intensity,intensity*.017f,intensity*.006f,1};
     } else if (name=="Stop lens") {
         const float intensity=2.40f*look.brake*look.brakeLampGain*lampOutput;
         material.temporalReactive=look.brake>.01f;
