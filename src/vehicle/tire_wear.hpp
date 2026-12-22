@@ -17,7 +17,10 @@ inline float loss(const Wheel& w,float nominalLoad,float dt) {
     // remove rubber in proportion to the energy dissipated at the patch.
     const float thermal=1.f+1.5f*std::clamp((w.temperature-.72f)*2.5f,0.f,1.f);
     const float abrasion=(1.f+.29f*w.surface.loose)*(1.f-.36f*w.hydroplaning);
-    return dt*abrasion*(speed*load*.000006f+thermal*std::min(slipWatts,220000.f)*.000000087f);
+    // Halve the total tread loss, including the slip energy from a drift.
+    // Crash damage is applied separately at impact.
+    constexpr float wearRate=.5f;
+    return wearRate*dt*abrasion*(speed*load*.000006f+thermal*std::min(slipWatts,220000.f)*.000000087f);
 }
 inline float grip(float used,bool wet) {
     const float t=std::clamp(used,0.f,1.f);

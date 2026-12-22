@@ -270,7 +270,10 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
         }
         const float fade=1.f-.12f*smoothStep(.77f,1.55f,wheel.brakeHeat);
         const float brakeShare=rf::mix(front?frontBias:1.f-frontBias,front==rearDrive?.965f:.035f,burnout);
-        const float rawBrake=missing?0.f:brakeEffort*brakeShare*fade;
+        const bool paved=surface.surface==Surface::Asphalt || surface.surface==Surface::Concrete ||
+            surface.surface==Surface::Wet || surface.surface==Surface::WetConcrete;
+        const float wetBrake=paved?smoothStep(.00004f,.00092f,surface.waterDepth)*(1.f-burnout)*(1.f-parkingBrake_):0.f;
+        const float rawBrake=missing?0.f:brakeEffort*brakeShare*fade*(1.f+service_brakes::wetTorqueGain*wetBrake);
         const float parkingTorque=front || missing?0.f:parkingEffort;
         wheel.parkingBrakeTorque=parkingTorque;
         float slipMagnitude=0.f;
@@ -324,8 +327,6 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
             wheel.slipAngle=rf::mix(wheel.slipAngle,targetAngle,speed<2.1f?1.f:relaxation);
             // Build cornering force earlier on pavement, especially at the rear
             // in rain. Retain the original breakaway for deliberate drifts.
-            const bool paved=surface.surface==Surface::Asphalt || surface.surface==Surface::Concrete ||
-                surface.surface==Surface::Wet || surface.surface==Surface::WetConcrete;
             const float fast=smoothStep(20.f,51.f,contactSpeed)*(1.f-driftBlend)*(1.f-parkingBrake_);
             const float response=wet?(front?1.00f:.99f)-fast*(front?.044f:.079f):
                 1.08f-fast*(front?.028f:.052f);
@@ -343,7 +344,10 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
             const float available=limit*tireSlidingRetention(sliding,surface.slidingGrip,front);
             const float bite=paved && brakingSlip>0.f && rawBrake>0.f?
                 heavyBraking*(1.f-wheel.hydroplaning)*(1.f-burnout):0.f;
-            const float alongGrip=(1.f-.09f*wheel.hydroplaning)*rf::mix(1.f,service_brakes::peakBite,bite);
+            const float wetAssist=rawBrake>0.f && brakingSlip>0.f?
+                wetBrake*smoothStep(.08f,.64f,brake)*(1.f-wheel.hydroplaning)*(1.f-locked):0.f;
+            const float alongGrip=(1.f-.09f*wheel.hydroplaning)*
+                (rf::mix(1.f,service_brakes::peakBite,bite)+wetAssist*service_brakes::wetBiteGain);
             const float roadBite=paved?fast*(wet?.060f:.025f)*(front?1.f:1.26f):0.f;
             const float acrossGrip=.99f+roadBite-.04f*surface.loose-.18f*wheel.hydroplaning;
             const TireContact tire{available*alongGrip,available*acrossGrip,sideways};
