@@ -56,10 +56,6 @@ SOURCES = (
            -11.94,12.58,.05,-.10,(4.61,1.93,1.29),2.86,(1.62,1.63),(.337,.350),(.25,.275),.50,
            8,"touring",.12,("Cylinder.001","Plane","Plane.001","Plane.002","Plane.003","Plane.005",
                              "Plane.006","Plane.007","Plane.008","Plane.013","Plane.016")),
-    Source("emberline-s","Emberline S","car+sene.2.blend",(.78,.65,.41),pi/2,"Cube.006",
-           -1.38,1.33,0.,0.,(4.63,1.95,1.31),2.71,(1.57,1.59),(.315,.331),(.235,.255),.505,
-           6,"touring",.13,("Cube","Cube.001","Cube.004","Cube.005","Cube.006",
-                           "Plane.001","Plane.010","Plane.017","Plane.033","SurfPatch")),
     Source("caldera-r","Caldera R","upload+07.blend",(.076,.224,.563),pi/2,"hood ",
            -1.36,1.20,0.,0.,(4.32,1.86,1.27),2.56,(1.46,1.46),(.327,.333),(.230,.245),.490,
            5,"track",.10,omit=("Airstem*","Bolt*","Brake_rotor*","Calipers*","Plane.00*",
@@ -75,6 +71,23 @@ ASTER_GTS = Source(
           "Plane.038", "Plane.043", "Plane.055"),
 )
 
+# Separate revisions of the same prototype, with independent rolling gear and cockpit fit.
+CONCEPT_OMIT = ("Plane*", "Circle.015", "tire1*", "rim1*")
+FLEET_39 = (
+    Source("lumen-s4", "Lumen S4", "CAR_140110_V04.blend", (.076,.289,.565), pi/2, "Cube",
+           -3.544,3.598,0.,-.364, (4.22,1.81,1.28),2.68,(1.516,1.522),(.335,.339),(.215,.225),
+           .512, 6,"touring",.14, select=("Cube",)),
+    Source("camaro-v8", "Camaro V8", "cAMARO.blend", (.552,.029,.015),0., "Cube",
+           -1.735,1.692,-.006,.022, (4.86,1.955,1.354),2.852,(1.635,1.633),(.335,.337),(.245,.275),
+           .534,5,"touring",.16,omit=("Cube.003","tire*","Circle*","Plane","Plane.00[12]")),
+    Source("solstice-gt", "Solstice GT", "yellow concept_oldblend.blend", (.91,.55,.027),pi/2,"main carbody",
+           -2.646,3.013,-.143,-.148,(4.56,1.927,1.235),2.675,(1.586,1.583),(.343,.35),(.252,.288),
+           .487,10,"touring",.18,omit=CONCEPT_OMIT),
+    Source("solstice-r", "Solstice R", "yellow concept_blend.blend", (.93,.68,.018),pi/2,"main carbody",
+           -2.646,3.013,-.143,-.148,(4.56,1.956,1.22),2.675,(1.602,1.601),(.343,.35),(.27,.31),
+           .476,7,"track",.18,omit=CONCEPT_OMIT),
+)
+
 UPLOAD_NAMES = {
     "Sport car(1).blend": "Sport car.blend",
     "Sport+car+-+gta+v(1).blend": "Sport+car+-+gta+v.blend",
@@ -83,7 +96,7 @@ UPLOAD_NAMES = {
 
 def source_for(filename):
     preferred = UPLOAD_NAMES.get(filename, filename)
-    for source in (*SOURCES, ASTER_GTS):
+    for source in (*SOURCES, ASTER_GTS, *FLEET_39):
         if source.filename == preferred:
             return source
     raise ValueError(f"No car extraction profile for {filename}")

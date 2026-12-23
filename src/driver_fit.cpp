@@ -25,9 +25,11 @@ constexpr std::array seats{
     std::pair{CarClass::CipherGt,SeatProfile{.060f,.097f}},
     std::pair{CarClass::ArgentX10,SeatProfile{-.142f,.076f}},
     std::pair{CarClass::VesperR,SeatProfile{.054f,.098f}},
-    std::pair{CarClass::EmberlineS,SeatProfile{-.156f,.094f}},
     std::pair{CarClass::CalderaR,SeatProfile{-.279f,.093f}},
-    std::pair{CarClass::FoundryGt,SeatProfile{-.326f,.24f}},
+    std::pair{CarClass::LumenS4,SeatProfile{-.132f,.109f}},
+    std::pair{CarClass::CamaroV8,SeatProfile{-.30f,.113f}},
+    std::pair{CarClass::SolsticeGt,SeatProfile{-.20f,.121f}},
+    std::pair{CarClass::SolsticeR,SeatProfile{-.20f,.135f}},
     std::pair{CarClass::AsterGts,SeatProfile{-.301f,.11f}},
 };
 
@@ -38,7 +40,6 @@ constexpr std::array rearRows{
     std::pair{CarClass::QuarryRs,RearRow{-1.19f,.32f,.22f}},
     std::pair{CarClass::Ironwood57,RearRow{-.99f,.34f,.23f}},
     std::pair{CarClass::VesperR,RearRow{-.84f,.30f,.19f}},
-    std::pair{CarClass::EmberlineS,RearRow{-1.14f,.33f,.21f}},
     std::pair{CarClass::AsterGts,RearRow{-1.32f,.34f,.22f}},
     std::pair{careerStarterCar,RearRow{-1.02f,.34f,.11f}},
     std::pair{CarClass::GritlineCompact,RearRow{-.91f,.33f,.11f}},
@@ -111,16 +112,13 @@ WheelPlane measureRim(const jsd::MeshAsset& mesh) {
 
 DriverFit::Rim fitRim(CarClass model,jsd::SceneAsset& asset,const WheelPlane& measured,const Mat4& basis) {
     // The top of the rim leans away from the driver. A lorry has a more
-    // reclined steering column, and the Foundry's quick release brings its
-    // rim further back along the column.
+    // reclined steering column.
     const float rake=(model==CarClass::GritlineLorry || model==CarClass::Portliner)?.53f:std::clamp(measured.rake,.21f,.54f);
     const auto tilt=wheelTilt(rake);
-    auto center=measured.center;
-    const float extension=model==CarClass::FoundryGt?.113f:0.f;
-    center+=V3{0,extension*.19f,-extension};
+    const auto center=measured.center;
     const auto plane=rf::compose(center,tilt);
     const auto adjustment=plane*rf::inverse(measured.frame);
-    const float shaftLength=.18f+extension;
+    constexpr float shaftLength=.18f;
     const Quat shaftRotation=wheelTilt(rf::pi*.5f);
     const auto shaft=plane*rf::compose({0,0,.020f+shaftLength*.5f},shaftRotation,{.063f,shaftLength,.063f});
     const auto shaftNormals=plane*rf::compose({},shaftRotation);

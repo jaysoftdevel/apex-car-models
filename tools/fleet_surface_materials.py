@@ -50,19 +50,19 @@ def finish_image(name):
     if name == "Clear lacquer roughness":
         # glTF stores roughness in the green channel. Keep the two other
         # channels neutral so an OEM color or workshop finish is undisturbed.
-        film = grain(64, 8261, 4.)
-        pixels = np.full((64, 64, 3), 255, dtype=np.uint8)
+        film = grain(256, 8261, 12.) + .27 * grain(256, 8262, 1.65)
+        pixels = np.full((256, 256, 3), 255, dtype=np.uint8)
         pixels[:, :, 1] = np.rint(248. + 2. * film)
         return png(pixels)
     if name == "Tire sidewall finish":
-        u, v = repeat_grid(64)
-        scuff = .8 * np.cos(tau * (v + .14 * np.cos(2. * tau * u))) + .7 * grain(64, 2119, 3.)
+        u, v = repeat_grid(256)
+        scuff = .8 * np.cos(tau * (v + .14 * np.cos(2. * tau * u))) + .7 * grain(256, 2119, 8.)
         # Dark rubber remains neutral. Faint warm mold release and colder
         # wear shift only the surface tint, never the material's opacity.
         pixels = np.rint(np.array([225., 226., 228.]) + scuff[:, :, None]).astype(np.uint8)
         return png(pixels)
 
-    size = 128
+    size = 256 if name in ("Tire grain", "Moulded trim grain") else 128
     u, v = repeat_grid(size)
     if name == "Black leather grain":
         field = grain(size, 4217, 1.65)

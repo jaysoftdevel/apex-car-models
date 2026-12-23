@@ -1,7 +1,6 @@
 #include "vehicle_art.hpp"
 #include "installed_finishes.hpp"
 #include "vehicle_shadow.hpp"
-#include "scene/rear_glass.hpp"
 #include "scene/registration.hpp"
 #include "scene/windshield_glass.hpp"
 #include <frontier/platform.hpp>
@@ -71,8 +70,9 @@ jsd::SceneAsset loadVehicleAsset(CarClass car) {
     const auto path=rf::executableDirectory()/"assets"/"vehicles"/(std::string(vehicleAssetStem(car))+".glb");
     auto asset=jsd::loadGltf(path,{},jsd::MeshStorage::Indexed);
     sealAlbedoMaps(asset);
-    scene_detail::finishRegistration(asset,unsigned(playableCar(car)?CarClass::FoundryGt:car));
-    if (car==CarClass::FoundryGt) scene_detail::bakeFoundryRearGlass(asset);
+    // A player's registration belongs to their profile, independent of the catalog.
+    constexpr unsigned playerPlateSeed=30u;
+    scene_detail::finishRegistration(asset,playableCar(car)?playerPlateSeed:unsigned(car));
     return asset;
 }
 Mat4 turn(V3 axis,float angle) {
@@ -104,7 +104,7 @@ std::span<const gfx::SurfaceMark> visualMarks(std::span<const PanelScar> scars,S
 }
 
 bool brittleSurface(const gfx::Material& material,std::string_view name) {
-    return material.glassIOR>0.f || name=="Window" || name==scene_detail::heatedRearGlass ||
+    return material.glassIOR>0.f || name=="Window" ||
            name.ends_with("lens") || name.ends_with("cover");
 }
 
@@ -153,9 +153,7 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
         const auto lamp=unsigned(part.panel)-firstLamp;
         if (lamp<lampLiners[level].size() && source.materialName=="Optical liner") lampLiners[level][lamp]=true;
         if (source.material.alphaMode==gfx::AlphaMode::Blend) {
-            const std::string_view pane=source.materialName==scene_detail::heatedRearGlass?
-                "Window":std::string_view(source.materialName);
-            part.optics=vehicle_material::opticalSurface(group,pane,car==productionCar);
+            part.optics=vehicle_material::opticalSurface(group,source.materialName,car==productionCar);
         }
         if ((group.starts_with("wheel") || group.starts_with("brake")) &&
             group.size()==6 && group.back()>='0' && group.back()<='3') {
@@ -250,7 +248,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     } else if (name=="Black leather" || name=="Seat cloth" || name=="Soft dash" ||
                name=="Steering rim" || name=="Cabin carpet") {
         vehicle_material::upholstery(material,name=="Seat cloth" || name=="Cabin carpet");
-    } else if (name=="Window" || name==scene_detail::heatedRearGlass) {
+    } else if (name=="Window") {
         const bool front=part.optics==OpticalSurface::Windshield;
         const bool roof=part.optics==OpticalSurface::RoofGlass;
         const bool smokedCanopy=car_==CarClass::MeridianR6 && (roof || part.optics==OpticalSurface::SideGlass);
@@ -380,8 +378,6 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     // Let only backed panes and lenses transmit. Texture and vertex alpha cannot
     // cut holes in a solid panel, even when the imported material is marked Mask or Blend.
     if (part.optics==OpticalSurface::Solid) vehicle_material::seal(material);
-    else if (name==scene_detail::heatedRearGlass)
-        material.albedo.a*=255.f/scene_detail::clearPaneAlpha;
     else material.albedoTexture={}; // The pane's authored tint controls transmission uniformly.
     return material;
 }
@@ -389,9 +385,11 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
 unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std::span<const Wheel> wheels,float distance,
                       uint64_t objectId,bool priority,unsigned detail,const VehicleStructureView* view) {
     const auto& car=carSpec(car_);
-    // Limit screen hits to the hero finish. Off-screen rays still use city probes.
-    const bool screenPaint=priority && renderer_.settings().effective.reflections>=gfx::Quality::High;
-    const int textureEdge=priority?4096:distance<30.f?1024:distance<70.f?512:256;
+    // Give nearby rivals and traffic the same reflective finish as the player's
+    // car. Fall back to the local probes when a car is small in the frame.
+    const bool screenPaint=(priority || distance<24.f) && requestedLook.drawInCamera &&
+        renderer_.settings().effective.reflections>=gfx::Quality::High;
+    const int textureEdge=priority || distance<24.f?4096:distance<70.f?512:256;
     if (requestedLook.drawInCamera) model_.requestTextures(textureEdge,distance*(priority?.30f:1.f));
     auto look=requestedLook;
     look.paint=paintColor(look.style.paint,look.paint);

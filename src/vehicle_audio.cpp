@@ -116,10 +116,12 @@ constexpr auto engineVoicings=std::to_array<EngineVoicing>({
     {3.5f,1.01f,1.13f,1.10f,.092f,0u,.08f,ExhaustLayout::SplitBank},
     {5.2f,1.13f,1.29f,1.33f,.068f,0u,.14f,ExhaustLayout::SplitBank},
     {3.0f,.97f,.99f,1.10f,.103f}, // Vesper R inline-six
-    {3.6f,1.01f,1.11f,1.20f,.086f,0u,.09f,ExhaustLayout::Flat},
     {2.0f,.96f,.90f,1.20f,.104f}, // Caldera R turbo inline-four
-    {6.2f,1.11f,1.42f,1.02f,.094f,0u,.24f,ExhaustLayout::CrossPlane,.34f,.78f}, // Foundry GT supercharged V8
     {3.2f,1.03f,1.12f,1.06f,.087f}, // Aster GTS turbo inline-six
+    {2.0f,.97f,.92f,1.11f,.104f}, // Lumen S4
+    {6.2f,1.09f,1.42f,.96f,.074f,0u,.34f,ExhaustLayout::CrossPlane}, // Camaro V8
+    {6.2f,1.05f,1.27f,1.09f,.089f,0u,.21f,ExhaustLayout::CrossPlane}, // Solstice GT
+    {5.5f,1.12f,1.18f,1.37f,.087f,0u,.16f,ExhaustLayout::SplitBank,.31f,.68f}, // Solstice R
 });
 static_assert(engineVoicings.size()==factoryCarCount);
 
@@ -435,7 +437,8 @@ jsd::audio::PcmBuffer playerHornSound(CarClass model) {
         {472,600,.28f}, {406,518,.76f}, {438,534,.49f}, {374,466,.53f},
         {444,526,.80f}, {432,560,.66f}, {332,412,.87f}, {424,532,.71f},
         {462,576,.50f}, {402,520,.61f}, {448,568,.53f}, {392,506,.72f},
-        {418,540,.61f}, {458,588,.63f}, {356,474,.74f}, {398,506,.56f}
+        {458,588,.63f}, {398,506,.56f}, {471,586,.58f},
+        {363,462,.72f}, {411,516,.63f}, {367,486,.69f}
     };
     static_assert(std::size(horns)==factoryCarCount);
     const auto& horn=horns[factoryCarIndex(model)];

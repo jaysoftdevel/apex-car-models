@@ -34,11 +34,12 @@ ENGINES = (
     Engine("cipher-gt",6,3.5,"v6",790,3150,7600,.0024,.79,True),
     Engine("argent-x10",10,5.2,"v10",850,6100,8800,.0017,.58),
     Engine("vesper-r",6,3.0,"inline",770,2900,7500,.00152,.73,True),
-    Engine("emberline-s",6,3.6,"boxer",760,4800,7600,.0031,.76),
     Engine("caldera-r",4,2.0,"inline",820,3300,7200,.0025,.52,True),
-    # The mixer adds the belt-driven charger from live pressure and RPM.
-    Engine("foundry-gt",8,6.2,"cross",900,4750,8250,.00228,.48),
+    Engine("lumen-s4",4,2.0,"inline",780,3500,7300,.00197,.72,True),
     Engine("aster-gts",6,3.2,"inline",790,3250,7800,.00188,.63,True),
+    Engine("camaro-v8",8,6.2,"cross",740,4350,6700,.00334,.52),
+    Engine("solstice-gt",8,6.2,"cross",790,4550,7100,.00215,.59),
+    Engine("solstice-r",8,5.5,"flat8",930,6250,8700,.00136,.44),
 )
 
 BANKS = {"inline":(0,)*10,"cross":(0,1,1,0,1,0,0,1),"flat8":(0,1)*4,
@@ -157,6 +158,11 @@ def bake(engine,folder,index):
     for number,(mode,name,rpm,load) in enumerate(anchors):
         sound=pulse_train(engine,rpm,load,12007+173*index+19*number)
         assert np.isfinite(sound).all() and np.max(np.abs(sound))<.97
+        # A continuous loop may straddle a steep rising pulse. Start it at a flatter
+        # point in the same cycle without resampling or changing firing pitch.
+        if abs(sound[0]-sound[-1])>=.035:
+            offset=1+int(np.argmin(np.abs(np.diff(sound[:256]))))
+            sound=np.roll(sound,-offset)
         assert abs(sound[0]-sound[-1])<.035
         assert .05<np.sqrt(np.mean(sound**2))<.35
         write(out/name,sound)

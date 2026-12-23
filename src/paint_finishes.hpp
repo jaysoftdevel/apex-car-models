@@ -38,8 +38,11 @@ inline Color paintColor(unsigned finish,Color factory) {
 inline PaintResponse factoryPaintResponse(float metallic,float roughness,float coat,float coatRoughness) {
     // Keep the authored difference between solid and metallic paint. The clear
     // resin supplies the sharp highlight, while the pigmented base scatters it.
-    return {.035f+.64f*rf::clamp(metallic),rf::clamp(roughness+.055f,.24f,.48f),
-        rf::clamp(coat,.52f,.98f),rf::clamp(coatRoughness+.024f,.13f,.34f)};
+    // Older exports have no coating extension. Calibrate them to the same resin
+    // as the new bodies, keeping metallic pigments and weathering independent.
+    const float gloss=coat>0.f && coatRoughness>0.f ? coatRoughness : .155f;
+    return {.035f+.64f*rf::clamp(metallic),rf::clamp(roughness+.045f,.245f,.365f),
+        rf::clamp(coat,.90f,.98f),rf::clamp(gloss,.145f,.183f)};
 }
 
 inline PaintResponse paintResponse(unsigned finish,PaintResponse factory) {

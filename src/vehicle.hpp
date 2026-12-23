@@ -7,8 +7,8 @@
 
 namespace relay {
 enum class CarClass { Boss302, GtrR35, ChallengerHellcat, AcuraNsx, Chiron300Plus, AudiTtRs, CorvetteC7, SupraA90, Nissan350z, ClassicHatchback, AudiRs7, HondaPrelude, ToyotaCorolla, HondaCivicFk8, PorscheCarrera2, NissanSkylineR34, TeslaModelSP100d, Nissan300zx, PorscheCaymanGt4, MercedesAmgGtR, SupraA80,
-    QuarryRs, Ironwood57, MeridianR6, VeloraGt, CipherGt, ArgentX10, VesperR, EmberlineS, CalderaR, FoundryGt,
-    AsterGts=51, Count,
+    QuarryRs, Ironwood57, MeridianR6, VeloraGt, CipherGt, ArgentX10, VesperR, CalderaR=29,
+    AsterGts=51, LumenS4, CamaroV8, SolsticeGt, SolsticeR, Count,
     GritlineCompact, GritlineSedan, GritlineWagon, GritlineRoadster, GritlineVan, GritlinePickup, GritlineLorry, Portliner, ModelCount };
 inline constexpr auto productionCar=CarClass::HondaPrelude;
 inline constexpr auto careerStarterCar=CarClass::ClassicHatchback;
@@ -16,24 +16,34 @@ inline constexpr auto careerStarterCar=CarClass::ClassicHatchback;
 inline constexpr unsigned carCount=unsigned(CarClass::Count);
 inline constexpr unsigned carModelCount=unsigned(CarClass::ModelCount);
 inline constexpr unsigned legacyCarCount=unsigned(CarClass::QuarryRs);
-// Slots 31 through 50 identify the retired 0.0.26 concept fleet in old saves.
-inline constexpr unsigned retiredConceptFirst=unsigned(CarClass::FoundryGt)+1u;
+// Save IDs stay fixed. Slot 28 was withdrawn in 0.1.40 and 30-50 in prior releases.
+// Only dense tables (audio, panel layout and the import catalogue) skip the holes.
+inline constexpr unsigned retiredFastbackSlot=28u;
+inline constexpr unsigned retiredConceptFirst=30u;
 inline constexpr unsigned retiredConceptEnd=unsigned(CarClass::AsterGts);
-inline constexpr unsigned retiredConceptSlots=retiredConceptEnd-retiredConceptFirst;
+inline constexpr unsigned retiredConceptSlots=1u+retiredConceptEnd-retiredConceptFirst;
 inline constexpr unsigned factoryCarCount=carCount-retiredConceptSlots;
 constexpr bool retiredConcept(unsigned slot) {
-    return slot>=retiredConceptFirst && slot<retiredConceptEnd;
+    return slot==retiredFastbackSlot || (slot>=retiredConceptFirst && slot<retiredConceptEnd);
 }
 constexpr unsigned factoryCarIndex(CarClass model) {
     const unsigned slot=unsigned(model);
-    return slot>=retiredConceptEnd?slot-retiredConceptSlots:slot;
+    if (retiredConcept(slot) || slot>=carCount) return factoryCarCount;
+    return slot>=retiredConceptEnd ? slot-retiredConceptSlots : slot-unsigned(slot>retiredFastbackSlot);
 }
 constexpr CarClass factoryCarAt(unsigned index) {
-    return CarClass(index>=retiredConceptFirst?index+retiredConceptSlots:index);
+    const unsigned slot=index+unsigned(index>=retiredFastbackSlot);
+    return CarClass(slot>=retiredConceptFirst ? index+retiredConceptSlots : slot);
 }
+static_assert([] {
+    for (unsigned i=0;i<factoryCarCount;++i)
+        if (factoryCarIndex(factoryCarAt(i))!=i) return false;
+    return true;
+}());
 inline constexpr std::array playableCars{productionCar,CarClass::QuarryRs,CarClass::Ironwood57,
     CarClass::MeridianR6,CarClass::VeloraGt,CarClass::CipherGt,CarClass::ArgentX10,
-    CarClass::VesperR,CarClass::EmberlineS,CarClass::CalderaR,CarClass::FoundryGt,careerStarterCar,CarClass::AsterGts};
+    CarClass::VesperR,CarClass::CalderaR,careerStarterCar,CarClass::AsterGts,
+    CarClass::LumenS4,CarClass::CamaroV8,CarClass::SolsticeGt,CarClass::SolsticeR};
 constexpr bool importedCar(CarClass model) {
     return model>=CarClass::QuarryRs && model<CarClass::Count && !retiredConcept(unsigned(model));
 }

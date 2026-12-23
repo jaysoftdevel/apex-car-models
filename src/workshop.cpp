@@ -146,7 +146,7 @@ WorkshopKit workshopKit(CarClass model,UpgradePart part,UpgradeTier tier) {
     case UpgradePart::Brakes: return brakes[stage];
     case UpgradePart::Tires: return tires[stage];
     case UpgradePart::Suspension: return dampers[stage];
-    case UpgradePart::Aero: return model==CarClass::FoundryGt?trackAero[stage]:roadAero[stage];
+    case UpgradePart::Aero: return model==CarClass::SolsticeR?trackAero[stage]:roadAero[stage];
     default: return {};
     }
 }

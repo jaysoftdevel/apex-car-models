@@ -8,11 +8,11 @@ import sys
 import bpy
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from fleet_sources import SOURCES
+from fleet_sources import ASTER_GTS, FLEET_39, SOURCES
 
 
 def save_authoring(source, target):
-    dimensions = {item.id:item.ride for item in SOURCES}
+    dimensions = {item.id:item.ride for item in (*SOURCES, ASTER_GTS, *FLEET_39)}
     primary = json.loads(Path(__file__).with_name("fleet_dimensions.json").read_text())
     dimensions.update({item["slug"]:item["ride"] for item in primary if item["slug"] not in dimensions})
     ride=dimensions[source.stem]

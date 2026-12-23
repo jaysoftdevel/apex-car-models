@@ -28,15 +28,22 @@ def matches(name,patterns):
 
 
 def cases(config):
+    if config.id=="lumen-s4":
+        return {"paint":"Paint","glass":"Window","black":"Grille inlet","chrome":"Chrome","red":"Tail lens"}
+    if config.id=="camaro-v8":
+        return {"Material.003":"Head lens","Material.004":"Paint","Material.005":"Grille inlet",
+                "Material.006":"Coated trim","Material.007":"Tail lens","Material.008":"Reverse lens",
+                "Material.009":"Chrome","Material.010":"Window"}
+    if config.id.startswith("solstice-"):
+        return {"carbodymat":"Paint","carpainrt":"Paint","glassmat.001":"Window","redlamps":"Tail lens",
+                "lights":"Head reflector","lens":"Head lens","gray plastic":"Coated trim",
+                "rims":"Chrome","front grill":"Grille inlet","rear plate":"Coated trim",
+                "empty":"Undertray","emptyblack":"Grille inlet","lenses":"Head lens","lamps":"Head reflector",
+                "dir.light":"Indicator lens","slamps":"Head lens","glass":"Chrome"}
     if config.id=="vesper-r":
         return {"Material.014":"Window","Material.006":"Chrome","Material.013":"Paint",
                 "Material.015":"Tail lens","Material.002":"Head lens","Material.019":"Coated trim",
                 "Material.020":"Grille"}
-    if config.id=="emberline-s":
-        return {"car":"Paint","glass":"Window","Material":"Head lens",
-                "Material.004":"Tail lens","Material.017":"Reverse lens","Material.007":"Grille",
-                "Material.012":"Chrome","Material.002":"Coated trim","Material.011":"Coated trim",
-                "Material.010":"Carbon weave","Material.005":"Coated trim"}
     if config.id=="caldera-r":
         return {"Rim Paint":"Paint","Glass Gradient":"Window","Basic Glass.001":"Head lens",
                 "Glass Taillight":"Tail glass","Master Glass":"Tail glass","Material.011":"Tail lens",
@@ -140,11 +147,11 @@ def normalized_objects(config):
         raise ValueError(f"{config.filename} is missing the reference body {config.anchor}")
     for obj in objects:
         for modifier in obj.modifiers:
-            if config.id=="emberline-s" and obj.name==config.anchor and modifier.type=="SOLIDIFY":
-                # The panel lining is nearly coplanar with the painted shell in this source.
-                modifier.show_viewport=False
-            if config.id=="emberline-s" and obj.name=="SurfPatch" and modifier.type=="WIREFRAME":
-                # Retain the recessed intake surface behind the fascia at every detail level.
+            if config.id=="lumen-s4" and modifier.type=="SUBSURF":
+                modifier.levels=4
+                continue
+            if config.id=="camaro-v8" and modifier.type=="NODES":
+                # Skip legacy shader node modifiers introduced by the version conversion.
                 modifier.show_viewport=False
             if modifier.type=="SUBSURF":
                 # Keep the source bevelled panels and avoid evaluating multi-million-face display meshes.
@@ -166,7 +173,7 @@ def normalized_objects(config):
     if not sources:raise ValueError(f"Empty car {config.filename}")
     points=np.concatenate([p for _,_,p in sources],axis=0)
     lo,hi=np.min(points,0),np.max(points,0)
-    if config.id=="cipher-gt":
+    if config.id in ("cipher-gt","solstice-r","solstice-gt"):
         # The source bound includes door mirrors. Use the fender width for physics.
         width_points=points[points[:,2]<.76]
         raw_width=np.ptp(width_points[:,0])
@@ -294,9 +301,6 @@ def classify(config,obj,stations):
                 finish="Paint"
             else:
                 finish="Coated trim"
-        if (config.id=="emberline-s" and name==config.anchor and finish=="Coated trim" and
-                abs(x)>width*.35 and abs(nx)>.26 and height*.215<z<height*.72):
-            finish="Paint"
         if atlas is not None:
             r,g,b=atlas[i]
             bright=max(r,g,b)
@@ -437,8 +441,11 @@ def fit_lamps(config,parts):
         "cipher-gt":(.365,.486,.356,.579,.179),
         "argent-x10":(.401,.438,.364,.596,.164),
         "vesper-r":(.387,.493,.385,.555,.178),
-        "emberline-s":(.396,.428,.369,.538,.150),
         "caldera-r":(.387,.499,.349,.613,.177),
+        "lumen-s4":(.372,.463,.288,.667,.181),
+        "camaro-v8":(.327,.428,.297,.529,.172),
+        "solstice-gt":(.358,.496,.333,.681,.162),
+        "solstice-r":(.358,.496,.333,.681,.162),
         "aster-gts":(.354,.454,.354,.609,.147),
     }
     fx,fz,rx,rz,wide=form[config.id]
@@ -466,13 +473,30 @@ def fit_lamps(config,parts):
             thin_light(kit,bvh,dest,"Indicator lens",center,z+(.028 if front else -.041),size*.31,.018,
                        front,length,.017,.05*s)
     # A true intake finder at the centre of the nose supplies the existing fitment routine.
-    intake_width=.26 if config.id=="emberline-s" else .432
+    intake_width=.432
     for i in range(0 if config.id=="aster-gts" else 6):
         z=height*.223+i*.0145
         thin_light(kit,bvh,"bumper_front","Grille inlet",0.,z,width*intake_width-i*.014,.010,
                    True,length,.016)
     kit.finish(composite_collection("Optics, indicators and front intake"))
-    if config.id=="quarry-rs":
+    if config.id=="solstice-r":
+        # Position the wing feet on the rear deck itself, in chassis coordinates.
+        aero=Components()
+        def panel(x,y,z,w,d,h):
+            corners=[(x+u*w*.5,y+v*d*.5,z+t*h*.5+v*d*.05) for t in (-1,1) for v in (-1,1) for u in (-1,1)]
+            for indices in ((0,1,3,2),(4,6,7,5),(0,4,5,1),(2,3,7,6),(0,2,6,4),(1,5,7,3)):
+                aero.face("wing","Carbon weave",[corners[i] for i in indices])
+        y=length*.406
+        top=height*.942
+        panel(0,y,top,width*.885,.222,.036)
+        for sign in (-1,1):
+            x=sign*width*.235
+            hit,*_=bvh.ray_cast(Vector((x,y,height*2)),Vector((0,0,-1)))
+            base=hit.z-.022 if hit else .76
+            panel(x,y,(base+top)*.5,.036,.103,top-base)
+            panel(sign*width*.443,y,top,.017,.25,.109)
+        aero.finish(composite_collection("Circuit package"))
+    if config.id in ("quarry-rs","lumen-s4","camaro-v8"):
         fit_quarry_trim(config,bvh)
 
 
@@ -560,7 +584,7 @@ def prepare(config):
     })
     trim_normals()
     raw=np.array([len(obj.data.polygons) for obj in parts],dtype=np.float64)
-    budget={"caldera-r":48000,"emberline-s":70000}.get(config.id,42000)
+    budget=48000 if config.id=="caldera-r" else 42000
     weights=np.sqrt(raw)
     allocations=budget*weights/weights.sum()
     cockpit=defaultdict(list)

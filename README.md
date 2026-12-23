@@ -37,3 +37,17 @@ The bake keeps the authored wheel mounts, lamp locators, and three geometry leve
 ## Career vehicle rating
 
 The `careerCarRating` function derives the displayed score and class from the vehicle model, fitted performance kits and installed finishes. Factory power-to-weight, grip and braking establish the stock score. Each 100 performance points advances the class until the vehicle reaches three classes above stock or Class 20. Fitted kits keep increasing the score at the class cap. Paint and body finishes add score points and leave class eligibility unchanged. The rating is recalculated from existing save data.
+
+## Current vehicle exports
+
+Use the four original scene filenames in `tools/fleet_sources.py`. Each import loads with script execution disabled, removes the studio, aligns the wheelbase and contact plane, and supplies a fitted cockpit. Generate the runtime models in stages using a separate output folder at each step. For each new vehicle, replace SOURCE with the input path and MODEL with the runtime stem.
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python tools/prepare_uploaded_fleet.py -- SOURCE raw --authoring ../car-assets/authoring
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python tools/rework_calibrated_fleet.py -- raw rigged MODEL
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python tools/refine_fleet_surfaces.py -- rigged surfaced MODEL
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python tools/bake_common_finishes.py -- surfaced finished
+python3 tools/bake_fleet_audio.py ../car-assets/assets/audio/engines --model MODEL
+```
+
+Copy the finished GLBs into `../car-assets/assets/vehicles` before rebuilding the aerodynamic projections with `python3 tools/measure_aero_geometry.py ../car-assets/assets/vehicles src/vehicle/aero_geometry.hpp`. The common finish bake accepts previously calibrated models without the revision 2 stamp. It preserves painted wear and existing trim, then generates the same lacquer and tire maps for the entire fleet.

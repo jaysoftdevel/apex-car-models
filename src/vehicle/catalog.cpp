@@ -16,8 +16,8 @@ using namespace vehicle_detail;
 
 namespace {
 constexpr CarSpec mustang{
-    "Foundry Rook", "RETRO COUPÉ", "RWD / 5.0L V8 / 4MT",
-    "Naturally aspirated V8, four-speed manual and a limited-slip rear axle.", "Foundry Rook vehicle calibration",
+    "Rook Classic", "RETRO COUPÉ", "RWD / 5.0L V8 / 4MT",
+    "Naturally aspirated V8, four-speed manual and a limited-slip rear axle.", "Rook Classic vehicle calibration",
     {.72f,.255f,.027f,1}, 1475.f,393.2f,4300.f,216.25f,5800.f,750.f,6500.f,
     3.50f,2.78f,0.f,.562f,
     4.75996f,1.82372f,1.28016f,2.7432f,.98806f,.304f,.540f,
@@ -26,7 +26,7 @@ constexpr CarSpec mustang{
     {2.78f,1.93f,1.36f,1.f},4,8,.235f,false,36.f,
     {{{{1.83f,-.046f,.04f,.65f},{.36f,.25f,.40f,.25f},{1.61f,.038f,-.026f,.22f},
        {},{.30f,.19f,-.40f,.98f}}},.175f,false},
-    {{1.f,1.065f,1.14f,1.24f},.80f,{.381f,.381f},{.286f,.254f}}, "foundry-rook", "FOUNDRY ROOK"
+    {{1.f,1.065f,1.14f,1.24f},.80f,{.381f,.381f},{.286f,.254f}}, "rook-classic", "ROOK CLASSIC"
 };
 constexpr CarSpec gtr{
     "Nightshift Coil", "SPORT COUPÉ", "AWD / 3.8L TWIN-TURBO V6 / 6DCT",
@@ -155,7 +155,7 @@ constexpr CarSpec classicHatchback{
     4.06f,3.18f,1.f,0.616f,
     4.f,1.69f,1.323f,2.49f,0.755f,0.345f,0.563f,
     {1.418f,1.418f},{0.287f,0.287f},{0.185f,0.185f},
-    24600.f,0.890f,1475.f,0.670f,49.f,
+    25100.f,.902f,1525.f,0.670f,49.f,
     {3.455f,1.94f,1.286f,0.912f,0.745f},5,4,0.2f,
     false,35.f,
     {{{{1.88f,-0.017f,0.009f,0.61f},{0.37f,0.13f,0.43f,0.16f},{1.57f,0.051f,-0.02f,0.13f},{0.29f,0.13f,-0.41f,0.18f},{0.f,0.f,0.f,0.f}}},0.134f,false},
@@ -273,7 +273,7 @@ constexpr CarSpec hondaPrelude{
     4.266f,3.f,1.f,0.599f,
     4.46f,1.709f,1.295f,2.565f,0.9475f,0.301f,0.512f,
     {1.48f,1.47f},{0.2932f,0.2932f},{0.195f,0.195f},
-    30800.f,0.991f,1860.f,0.627f,60.f,
+    31400.f,1.004f,1930.f,0.627f,60.f,
     {3.307f,1.95f,1.364f,1.045f,0.812f},5,4,0.19f,
     false,35.f,
     {{{{1.88f,-0.017f,0.009f,0.61f},{0.37f,0.13f,0.43f,0.16f},{1.57f,0.051f,-0.02f,0.13f},{0.29f,0.13f,-0.41f,0.18f},{0.f,0.f,0.f,0.f}}},0.129f,false},

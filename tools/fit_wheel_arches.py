@@ -187,7 +187,6 @@ def fit_model(model, output, report_only):
         reliefs = {
             "caldera-r": {0: .051, 2: .052, 3: .052},
             "cipher-gt": {2: .102, 3: .102},
-            "emberline-s": {0: .049, 1: .049, 2: .047, 3: .047},
             "ironwood-57": {2: .043, 3: .043},
             "velora-gt": {0: .049, 1: .049, 2: .075, 3: .075},
             "quarry-rs": {0: .044, 1: .044, 2: .046, 3: .046},
