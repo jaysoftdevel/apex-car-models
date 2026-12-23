@@ -232,6 +232,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     material.surfaceWorld=false;
     if (name.starts_with("Paint")) {
         vehicle_material::installedPaint(material,look.paint,look.style,part.panel,look.wetness,look.dirt);
+        if (look.npc) vehicle_material::npcLacquer(material);
     } else if (name=="Satin alloy" || name=="Chrome") {
         const bool brushed=name=="Satin alloy";
         material.roughness=(brushed?.295f:.142f)+rf::clamp(look.dirt)*.145f;
@@ -277,6 +278,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         }
         if (part.optics==OpticalSurface::SideGlass)
             vehicle_material::installedTint(material,look.style,part.panel==CrashPart::RearWindow);
+        if (look.npc) vehicle_material::npcGlass(material,part.optics,part.panel==CrashPart::RearWindow);
     } else if (name=="Head projector" || name=="Head cover" || name=="Daytime ring") {
         const auto lamp=headlightTint();
         const auto cover=vehicle_material::lampCoverResponse(look.wetness,look.dirt,lampOutput);

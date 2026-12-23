@@ -15,13 +15,36 @@ def save_authoring(source, target):
     dimensions = {item.id:item.ride for item in (*SOURCES, ASTER_GTS, *FLEET_39)}
     primary = json.loads(Path(__file__).with_name("fleet_dimensions.json").read_text())
     dimensions.update({item["slug"]:item["ride"] for item in primary if item["slug"] not in dimensions})
-    ride=dimensions[source.stem]
+    if source.stem in ("gritline-portliner", "gritline-lorry"):
+        from build_gritline_lorry import RIDE
+        ride = RIDE
+    elif source.stem.startswith("gritline-"):
+        ride = dimensions["gritline-16"]
+    else:
+        ride = dimensions[source.stem]
+    with source.open("rb") as stream:
+        stream.seek(12)
+        length = int.from_bytes(stream.read(4), "little")
+        if stream.read(4) != b"JSON" or not 0 < length < 8 * 1024 * 1024:
+            raise ValueError(f"Invalid vehicle GLB header in {source}")
+        document = json.loads(stream.read(length))
+        extras = document["asset"].get("extras", {})
+        finishes = {material["name"] for material in document["materials"]}
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(source.resolve()),import_pack_images=True)
+    # Blender disambiguates materials such as separate road and spare tires.
+    # Preserve the shader identity without merging their texture bindings.
+    for mat in bpy.data.materials:
+        base, _, suffix = mat.name.rpartition(".")
+        if mat.name not in finishes and base in finishes and suffix.isdigit():
+            mat["relay_finish"] = base
     scene=bpy.context.scene
     scene.name=f"Apex Relay - {source.stem}"
     scene["model"]=source.stem
     scene["relay_ride"]=ride
+    # Keep the existing liner shells and detail geometry during a round trip.
+    scene["relay_surface_revision"] = extras.get("apexSurfaceRevision", 0)
+    scene["relay_runtime_template"] = True
     for obj in list(scene.objects):
         if obj.name.startswith("Optics/0/"):
             obj.location.z+=ride

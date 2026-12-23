@@ -77,6 +77,32 @@ inline void paint(rf::gfx::Material& material,Color color,PaintResponse response
     material.probeReflectionsOnly=true;
 }
 
+// Tune the existing lobes after the selected finish, rain and road film.
+// Retain a roughness floor so small traffic highlights remain filtered.
+inline void npcLacquer(rf::gfx::Material& material) {
+    material.roughness=std::max(.09f,.81f*material.roughness);
+    material.clearcoatRoughness=std::max(.095f,.82f*material.clearcoatRoughness);
+    material.clearcoat=rf::mix(material.clearcoat,1.f,.26f);
+    material.indirectSpecular=rf::mix(material.indirectSpecular,1.f,.34f);
+    material.metallic=rf::mix(material.metallic,1.f,.075f);
+}
+
+inline void npcGlass(rf::gfx::Material& material,OpticalSurface surface,bool rear) {
+    if (!cabinGlass(surface)) return;
+    const bool front=surface==OpticalSurface::Windshield;
+    const bool roof=surface==OpticalSurface::RoofGlass;
+    // Compound transmission with installed tint. Keep some cabin detail
+    // through the windshield, with a darker rear, side and roof film.
+    const float pass=front?.49f:roof?.25f:rear?.29f:.34f;
+    material.albedo.a=1.f-(1.f-material.albedo.a)*pass;
+    material.albedo.r*=.085f;
+    material.albedo.g*=.115f;
+    material.albedo.b*=.145f;
+    material.glassReflectance=front?.135f:.185f;
+    material.grazingOpacity=front?.23f:.32f;
+    material.roughness=std::max(.069f,.82f*material.roughness);
+}
+
 struct LampCoverResponse {
     float transmission, surfaceHaze;
 };

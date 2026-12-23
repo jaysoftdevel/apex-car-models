@@ -29,6 +29,7 @@ struct VehicleLook {
     float rearLampFill{};
     bool stableShadow{};
     float brakeLampGain=1.f;
+    bool npc{};
 };
 
 class VehicleArt {

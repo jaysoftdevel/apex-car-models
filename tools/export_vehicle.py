@@ -162,6 +162,8 @@ def export(path):
     slots={o.name:{i:(s.material or fallback).name for i,s in enumerate(o.material_slots)} or {0:fallback.name} for o in parts}
     names={m for mapping in slots.values() for m in mapping.values()}
     glb=Glb()
+    if scene.get("relay_surface_revision") == 1:
+        glb.document["asset"].setdefault("extras", {})["apexSurfaceRevision"] = 1
     finishes=[bpy.data.materials[name] for name in names]
     ids=materials(glb,finishes)
     planar_materials={mat.name for mat in finishes if mat.get("relay_planar_uv")}
@@ -200,6 +202,11 @@ def export(path):
                 # Traffic bodies share the close, mid and distant fitments,
                 # with lighter meshes for queues of cars on the same road.
                 ratio*= (.79,.67,.53)[lod]
+            # A template starts with the game's reduced close mesh. Do not
+            # decimate it again on every edit, or decimate tiny trim pieces.
+            if (lod == 0 and scene.get("relay_runtime_template")) or (
+                    len(obj.data.polygons) <= 3 and not obj.modifiers):
+                ratio = 1.
             slot_groups=obj["relay_slot_groups"].split(",") if "relay_slot_groups" in obj else ()
             key=lambda index:(slot_groups[index] if index<len(slot_groups) else group,
                                slots[obj.name].get(index,fallback.name))
