@@ -68,7 +68,7 @@ jsd::SceneAsset loadVehicleAsset(CarClass car) {
     if (!playableCar(car) && !installedTraffic(car))
         throw std::invalid_argument("The requested vehicle is not in the active fleet");
     const auto path=rf::executableDirectory()/"assets"/"vehicles"/(std::string(vehicleAssetStem(car))+".glb");
-    auto asset=jsd::loadGltf(path,{},jsd::MeshStorage::Indexed);
+    auto asset=jsd::loadGltf(path,{},jsd::MeshStorage::Indexed,jsd::GltfBudget::LargeIndexedGlb);
     sealAlbedoMaps(asset);
     // A player's registration belongs to their profile, independent of the catalog.
     constexpr unsigned playerPlateSeed=30u;
