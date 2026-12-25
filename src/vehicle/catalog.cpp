@@ -453,9 +453,38 @@ const CarSpec& carSpec(CarClass car) {
         for (unsigned i=0;i<importedCatalog.size();++i)
             result[unsigned(factoryCarAt(legacyCarCount+i))]=importedCatalog[i].spec;
         std::ranges::copy(trafficSpecs,result.begin()+firstTrafficVariant);
-        for (const auto model:playableCars) {
+        for (const auto model:stockCalibrationCars) {
             auto& spec=result[unsigned(model)];
-            spec=withMeasuredAerodynamics(spec,model==productionCar?"daybreak-20":spec.soundProfile);
+            spec=withMeasuredAerodynamics(spec,model==CarClass::HondaPrelude?"daybreak-20":spec.soundProfile);
+        }
+        // Geometry supplies the chassis and wheel dimensions. Use a known, fully
+        // calibrated powertrain and suspension when the asset has no drivetrain data.
+        for (unsigned slot=glb::first;slot<carCount;++slot) {
+            const auto& row=glb::entries[slot-glb::first];
+            auto& spec=result[slot];
+            spec=result[unsigned(CarClass::QuarryRs)];
+            if (row.stem.empty()) continue; // Reserved save slot for a removed asset
+            spec.name=row.name;
+            spec.selectorName=row.selector;
+            spec.reference="GLB import / Quarry RS calibration";
+            spec.color={1,1,1,1};
+            const float areaScale=(row.width*row.height)/(spec.width*spec.height);
+            spec.dragArea*=areaScale;
+            for (auto& surface:spec.aero.surfaces) surface.area*=areaScale;
+            spec.length=row.length;
+            spec.width=row.width;
+            spec.height=row.height;
+            spec.halfHeight=row.height*.23f;
+            spec.ride=row.ride;
+            spec.wheelbase=row.wheelbase;
+            spec.frontOverhang=row.overhang;
+            spec.axleTrack={row.frontTrack,row.rearTrack};
+            spec.wheelRadii={row.frontRadius,row.rearRadius};
+            spec.treadWidths={row.frontTread,row.rearTread};
+            for (unsigned axle=0;axle<2;++axle) {
+                spec.upgrades.rimDiameter[axle]=1.5f*spec.wheelRadii[axle];
+                spec.upgrades.brakeDiameter[axle]=1.08f*spec.wheelRadii[axle];
+            }
         }
         for (unsigned i=firstTrafficVariant;i<result.size();++i)
             result[i]=withMeasuredAerodynamics(result[i],trafficBodies[i-firstTrafficVariant].asset);
@@ -463,10 +492,14 @@ const CarSpec& carSpec(CarClass car) {
     }();
     return fleet.at(unsigned(car));
 }
-unsigned importedCarPrice(CarClass car) { return importedCatalog.at(factoryCarIndex(car)-legacyCarCount).price; }
+unsigned importedCarPrice(CarClass car) {
+    return importedCatalog.at(factoryCarIndex(vehicleCalibrationFamily(car))-legacyCarCount).price;
+}
 std::string_view vehicleAssetStem(CarClass car) {
+    car=availableModel(car);
+    if (activeGlbCar(car)) return glb::entries[unsigned(car)-glb::first].stem;
     if (trafficVariant(car)) return trafficBodies.at(unsigned(car)-firstTrafficVariant).asset;
-    return car==productionCar?std::string_view("daybreak-20"):carSpec(car).soundProfile;
+    return car==CarClass::HondaPrelude?std::string_view("daybreak-20"):carSpec(car).soundProfile;
 }
 std::ostream& writeTune(std::ostream& out,const Tune& tune,TuneFormat format) {
     out<<tune.power<<' '<<tune.aero<<' '<<tune.efficiency;

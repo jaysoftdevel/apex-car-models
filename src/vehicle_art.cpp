@@ -65,7 +65,7 @@ void sealAlbedoMaps(jsd::SceneAsset& asset) {
 }
 
 jsd::SceneAsset loadVehicleAsset(CarClass car) {
-    if (!playableCar(car) && !trafficVariant(car))
+    if (!playableCar(car) && !installedTraffic(car))
         throw std::invalid_argument("The requested vehicle is not in the active fleet");
     const auto path=rf::executableDirectory()/"assets"/"vehicles"/(std::string(vehicleAssetStem(car))+".glb");
     auto asset=jsd::loadGltf(path,{},jsd::MeshStorage::Indexed);
@@ -153,7 +153,7 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
         const auto lamp=unsigned(part.panel)-firstLamp;
         if (lamp<lampLiners[level].size() && source.materialName=="Optical liner") lampLiners[level][lamp]=true;
         if (source.material.alphaMode==gfx::AlphaMode::Blend) {
-            part.optics=vehicle_material::opticalSurface(group,source.materialName,car==productionCar);
+            part.optics=vehicle_material::opticalSurface(group,source.materialName,car==CarClass::HondaPrelude);
         }
         if ((group.starts_with("wheel") || group.starts_with("brake")) &&
             group.size()==6 && group.back()>='0' && group.back()<='3') {
@@ -230,7 +230,13 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     auto material=part.gpu->material;
     material.castLocalShadow=false;
     material.surfaceWorld=false;
-    if (name.starts_with("Paint")) {
+    const bool generated=activeGlbCar(car_);
+    if (generated && (name=="Satin exterior" || name=="Tyre")) {
+        // An imported atlas can contain glass, paint, tread and the rim together.
+        // Leave the authored albedo, normal and metallic/roughness response intact.
+        material.wetness=rf::clamp(look.wetness);
+        material.dust=rf::clamp(look.dirt);
+    } else if (name.starts_with("Paint")) {
         vehicle_material::installedPaint(material,look.paint,look.style,part.panel,look.wetness,look.dirt);
         if (look.npc) vehicle_material::npcLacquer(material);
     } else if (name=="Satin alloy" || name=="Chrome") {
@@ -349,6 +355,21 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
             material.probeReflectionsOnly=true;
         }
     }
+    if (generated) {
+        const auto kind=name=="Head projector"?VehicleLampKind::Head:
+            name=="Tail lens"?VehicleLampKind::Tail:name=="Reverse lens"?VehicleLampKind::Reverse:
+            name=="Indicator lens"?(part.panel==CrashPart::LeftHeadlight || part.panel==CrashPart::RightHeadlight?
+                VehicleLampKind::FrontSignal:VehicleLampKind::RearSignal):VehicleLampKind::Count;
+        if (kind!=VehicleLampKind::Count) {
+            const unsigned side=part.panel==CrashPart::RightHeadlight || part.panel==CrashPart::RightTaillight?1u:0u;
+            const auto& lamp=glb::entries[unsigned(car_)-glb::first].lamps[2u*unsigned(kind)+side];
+            if (lamp.gain>0.f) {
+                // Preserve brake, indicator, damage and daylight modulation from the base pass.
+                const float power=std::max({material.emissive.r,material.emissive.g,material.emissive.b})*lamp.gain;
+                material.emissive={power*lamp.r,power*lamp.g,power*lamp.b,1.f};
+            }
+        }
+    }
     const bool rearCover=part.optics==OpticalSurface::TailCover;
     if (name=="Tail lens" || name=="Stop lens" || name=="Reverse lens" || rearCover) {
         const bool reversing=name=="Reverse lens";
@@ -405,7 +426,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
     }
     const auto missing=look.damage?look.damage->missingParts():0u;
     bool showStarterBay=false;
-    const bool gritline=vehicleCalibrationFamily(car_)==careerStarterCar;
+    const bool gritline=vehicleCalibrationFamily(car_)==CarClass::ClassicHatchback;
     if (gritline && missing && view && look.drawInCamera) {
         const rf::VisibilityBounds hoodOpening{{0.f,.13f,1.35f},{.79f,.24f,.59f}};
         const rf::VisibilityBounds bumperOpening{{0.f,-.19f,1.80f},{.76f,.19f,.17f}};
@@ -609,7 +630,14 @@ V3 VehicleArt::deformedPoint(const Damage& damage,V3 point) const {
     return gfx::deformSurfacePoint(point+origin,marks)-origin;
 }
 Color VehicleArt::headlightTint() const {
-    if (car_==productionCar || car_==careerStarterCar || car_==CarClass::Ironwood57 || car_==CarClass::QuarryRs ||
+    if (activeGlbCar(car_)) {
+        const auto& lamps=glb::entries[unsigned(car_)-glb::first].lamps;
+        for (unsigned side=0;side<2;++side) {
+            const auto& source=lamps[side];
+            if (source.gain>0.f) return {source.r,source.g,source.b,1.f};
+        }
+    }
+    if (car_==CarClass::HondaPrelude || car_==CarClass::ClassicHatchback || car_==CarClass::Ironwood57 || car_==CarClass::QuarryRs ||
         car_==CarClass::GritlineVan || car_==CarClass::GritlinePickup)
         return profile.headlightTint;
     if (trafficVariant(car_)) return {1.f,.965f,.91f,1.f};

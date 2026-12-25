@@ -147,5 +147,5 @@ inline constexpr std::array importedCatalog{
          {{1.f,1.042f,1.096f,1.155f},.91f,{.508f,.533f},{.414f,.391f},100.f,.52f},
          "solstice-r","SOLSTICE R"}, 365000u},
 };
-static_assert(importedCatalog.size()+legacyCarCount==factoryCarCount);
+static_assert(importedCatalog.size()+legacyCarCount==builtinFactoryCount);
 } // namespace relay::vehicle_detail

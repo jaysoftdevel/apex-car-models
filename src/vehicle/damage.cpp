@@ -113,7 +113,7 @@ constexpr std::array integratedPanels{
     skirts,               // Solstice GT
     skirts                // Solstice R
 };
-static_assert(integratedPanels.size()==factoryCarCount);
+static_assert(integratedPanels.size()==builtinFactoryCount);
 
 PanelScar panelScar(const CarSpec& spec,const jsd::BodyState& state,V3 point,V3 normal,V3 sliding,float radius,
                     float depth,float abrasion,std::optional<V3> localContact={}) {

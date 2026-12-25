@@ -81,7 +81,7 @@ unsigned workshopPrice(CarClass model,UpgradePart part,UpgradeTier tier) {
         {410,1520,3740}, {410,1390,3650}, {540,990,1790}, {3180,4850,8180}
     }};
     const bool consumable=part==UpgradePart::Tires || part==UpgradePart::Nitrous;
-    const unsigned carValue=model==CarClass::ClassicHatchback?3900u:
+    const unsigned carValue=model==careerStarterCar?3900u:
         importedCar(model)?importedCarPrice(model):carPrices[unsigned(model)];
     const float factor=1.f+(fitCost(carValue)-1.f)*(consumable?.62f:1.f);
     return shopDollars(float(prices[unsigned(part)][unsigned(tier)-1])*factor);

@@ -21,7 +21,7 @@ constexpr std::array rails{
     Rail{CarClass::QuarryRs,.198f,.12f,.60f,-.70f,.012f},
     Rail{CarClass::CalderaR,.123f,.13f,.61f,-.81f,-.093f},
     Rail{CarClass::VeloraGt,.121f,.17f,.63f,-.86f,-.171f},
-    Rail{careerStarterCar,.086f,.11f,.633f,-.635f,.161f},
+    Rail{CarClass::ClassicHatchback,.086f,.11f,.633f,-.635f,.161f},
     Rail{CarClass::GritlineLorry,.086f,.21f,.75f,1.63f,2.28f},
     Rail{CarClass::Portliner,.086f,.21f,.75f,2.86f,3.51f}
 };

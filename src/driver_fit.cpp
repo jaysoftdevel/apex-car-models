@@ -14,8 +14,8 @@ struct SeatProfile { float station,recline; };
 
 // H-point stations measured on the production GLBs' front seat cushions.
 constexpr std::array seats{
-    std::pair{productionCar,SeatProfile{-.204f,.102f}},
-    std::pair{careerStarterCar,SeatProfile{-.105f,.205f}},
+    std::pair{CarClass::HondaPrelude,SeatProfile{-.204f,.102f}},
+    std::pair{CarClass::ClassicHatchback,SeatProfile{-.105f,.205f}},
     std::pair{CarClass::GritlineLorry,SeatProfile{1.98f,.12f}},
     std::pair{CarClass::Portliner,SeatProfile{3.21f,.12f}},
     std::pair{CarClass::QuarryRs,SeatProfile{-.189f,.085f}},
@@ -36,12 +36,12 @@ constexpr std::array seats{
 // Rear cushion stations and lateral centres measured on the runtime LOD0 cabins.
 struct RearRow { float station,width,recline; };
 constexpr std::array rearRows{
-    std::pair{productionCar,RearRow{-.96f,.32f,.21f}},
+    std::pair{CarClass::HondaPrelude,RearRow{-.96f,.32f,.21f}},
     std::pair{CarClass::QuarryRs,RearRow{-1.19f,.32f,.22f}},
     std::pair{CarClass::Ironwood57,RearRow{-.99f,.34f,.23f}},
     std::pair{CarClass::VesperR,RearRow{-.84f,.30f,.19f}},
     std::pair{CarClass::AsterGts,RearRow{-1.32f,.34f,.22f}},
-    std::pair{careerStarterCar,RearRow{-1.02f,.34f,.11f}},
+    std::pair{CarClass::ClassicHatchback,RearRow{-1.02f,.34f,.11f}},
     std::pair{CarClass::GritlineCompact,RearRow{-.91f,.33f,.11f}},
     std::pair{CarClass::GritlineSedan,RearRow{-1.17f,.34f,.11f}},
     std::pair{CarClass::GritlineWagon,RearRow{-1.16f,.34f,.11f}},

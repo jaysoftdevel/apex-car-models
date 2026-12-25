@@ -123,7 +123,7 @@ constexpr auto engineVoicings=std::to_array<EngineVoicing>({
     {6.2f,1.05f,1.27f,1.09f,.089f,0u,.21f,ExhaustLayout::CrossPlane}, // Solstice GT
     {5.5f,1.12f,1.18f,1.37f,.087f,0u,.16f,ExhaustLayout::SplitBank,.31f,.68f}, // Solstice R
 });
-static_assert(engineVoicings.size()==factoryCarCount);
+static_assert(engineVoicings.size()==builtinFactoryCount);
 
 float neutralExhaustCutoff(const EngineVoicing& engine) {
     const float cylinderVolume=engine.displacementLitres/float(std::max(1u,engine.firingOrder));
@@ -440,8 +440,8 @@ jsd::audio::PcmBuffer playerHornSound(CarClass model) {
         {458,588,.63f}, {398,506,.56f}, {471,586,.58f},
         {363,462,.72f}, {411,516,.63f}, {367,486,.69f}
     };
-    static_assert(std::size(horns)==factoryCarCount);
-    const auto& horn=horns[factoryCarIndex(model)];
+    static_assert(std::size(horns)==builtinFactoryCount);
+    const auto& horn=horns[factoryCarIndex(vehicleCalibrationFamily(model))];
     constexpr unsigned rate=24000;
     jsd::audio::PcmBuffer pcm{rate,std::vector<std::int16_t>(rate/2u)};
     for (unsigned i=0;i<pcm.samples.size();++i) {
@@ -555,7 +555,7 @@ EngineAudioProfile loadCarEngineAudioProfile(const std::filesystem::path& engine
         std::clog<<"Apex Relay audio "<<spec.soundProfile<<" unavailable ("<<error.what()<<")\n";
     }
     profile.w16=car==CarClass::Chiron300Plus && profile.layers.empty();
-    profile.voicing=engineVoicings.at(factoryCarIndex(car));
+    profile.voicing=engineVoicings.at(factoryCarIndex(vehicleCalibrationFamily(car)));
     profile.voicing.firingOrder=spec.electric?0u:unsigned(spec.cylinders);
     return profile;
 }

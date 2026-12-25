@@ -2,16 +2,15 @@
 
 #include "track.hpp"
 #include <jsd/physics.hpp>
+#include <apex_glb_catalog.hpp>
 #include <iosfwd>
 #include <optional>
 
 namespace relay {
 enum class CarClass { Boss302, GtrR35, ChallengerHellcat, AcuraNsx, Chiron300Plus, AudiTtRs, CorvetteC7, SupraA90, Nissan350z, ClassicHatchback, AudiRs7, HondaPrelude, ToyotaCorolla, HondaCivicFk8, PorscheCarrera2, NissanSkylineR34, TeslaModelSP100d, Nissan300zx, PorscheCaymanGt4, MercedesAmgGtR, SupraA80,
     QuarryRs, Ironwood57, MeridianR6, VeloraGt, CipherGt, ArgentX10, VesperR, CalderaR=29,
-    AsterGts=51, LumenS4, CamaroV8, SolsticeGt, SolsticeR, Count,
+    AsterGts=51, LumenS4, CamaroV8, SolsticeGt, SolsticeR, Count=glb::first+glb::entries.size(),
     GritlineCompact, GritlineSedan, GritlineWagon, GritlineRoadster, GritlineVan, GritlinePickup, GritlineLorry, Portliner, ModelCount };
-inline constexpr auto productionCar=CarClass::HondaPrelude;
-inline constexpr auto careerStarterCar=CarClass::ClassicHatchback;
 // Count is the persistent catalog boundary. Traffic-only IDs never enter player saves.
 inline constexpr unsigned carCount=unsigned(CarClass::Count);
 inline constexpr unsigned carModelCount=unsigned(CarClass::ModelCount);
@@ -22,6 +21,14 @@ inline constexpr unsigned retiredFastbackSlot=28u;
 inline constexpr unsigned retiredConceptFirst=30u;
 inline constexpr unsigned retiredConceptEnd=unsigned(CarClass::AsterGts);
 inline constexpr unsigned retiredConceptSlots=1u+retiredConceptEnd-retiredConceptFirst;
+static_assert(glb::first==unsigned(CarClass::SolsticeR)+1u);
+inline constexpr unsigned builtinFactoryCount=glb::first-retiredConceptSlots;
+constexpr bool glbSlot(CarClass model) {
+    return unsigned(model)>=glb::first && unsigned(model)<carCount;
+}
+constexpr bool activeGlbCar(CarClass model) {
+    return glbSlot(model) && !glb::entries[unsigned(model)-glb::first].stem.empty();
+}
 inline constexpr unsigned factoryCarCount=carCount-retiredConceptSlots;
 constexpr bool retiredConcept(unsigned slot) {
     return slot==retiredFastbackSlot || (slot>=retiredConceptFirst && slot<retiredConceptEnd);
@@ -40,19 +47,45 @@ static_assert([] {
         if (factoryCarIndex(factoryCarAt(i))!=i) return false;
     return true;
 }());
-inline constexpr std::array playableCars{productionCar,CarClass::QuarryRs,CarClass::Ironwood57,
+inline constexpr std::array stockCalibrationCars{CarClass::HondaPrelude,CarClass::QuarryRs,CarClass::Ironwood57,
     CarClass::MeridianR6,CarClass::VeloraGt,CarClass::CipherGt,CarClass::ArgentX10,
-    CarClass::VesperR,CarClass::CalderaR,careerStarterCar,CarClass::AsterGts,
+    CarClass::VesperR,CarClass::CalderaR,CarClass::ClassicHatchback,CarClass::AsterGts,
     CarClass::LumenS4,CarClass::CamaroV8,CarClass::SolsticeGt,CarClass::SolsticeR};
-constexpr bool importedCar(CarClass model) {
-    return model>=CarClass::QuarryRs && model<CarClass::Count && !retiredConcept(unsigned(model));
+// The generated inventory alone decides which slots can be selected. Historical
+// slots still have calibration data so older saves can be decoded safely.
+static_assert(!glb::players.empty());
+inline constexpr auto playableCars=[] {
+    std::array<CarClass,glb::players.size()> models{};
+    for (unsigned i=0;i<models.size();++i) models[i]=CarClass(glb::players[i]);
+    return models;
+}();
+constexpr bool playableCar(CarClass model) {
+    for (auto active:playableCars) if (active==model) return true;
+    return false;
 }
-constexpr bool playableCar(CarClass model) { return model==productionCar || model==careerStarterCar || importedCar(model); }
+inline constexpr auto productionCar=playableCar(CarClass::HondaPrelude)?CarClass::HondaPrelude:playableCars.front();
+inline constexpr auto careerStarterCar=playableCar(CarClass::ClassicHatchback)?CarClass::ClassicHatchback:playableCars.front();
+constexpr bool importedCar(CarClass model) {
+    return model>=CarClass::QuarryRs && playableCar(model);
+}
 constexpr bool trafficVariant(CarClass model) {
     return model>=CarClass::GritlineCompact && model<CarClass::ModelCount;
 }
+static_assert(glb::traffic.size()==carModelCount-unsigned(CarClass::GritlineCompact));
+constexpr bool installedTraffic(CarClass model) {
+    return trafficVariant(model) && glb::traffic[unsigned(model)-unsigned(CarClass::GritlineCompact)];
+}
+constexpr CarClass availableModel(CarClass preferred) {
+    if (playableCar(preferred) || installedTraffic(preferred)) return preferred;
+    if (trafficVariant(preferred)) {
+        const auto ordinal=unsigned(preferred)-unsigned(CarClass::GritlineCompact);
+        return playableCars[(ordinal+1u)%playableCars.size()];
+    }
+    return productionCar;
+}
 constexpr CarClass vehicleCalibrationFamily(CarClass model) {
-    return trafficVariant(model)?careerStarterCar:model;
+    if (glbSlot(model)) return CarClass::QuarryRs;
+    return trafficVariant(model)?CarClass::ClassicHatchback:model;
 }
 unsigned importedCarPrice(CarClass);
 std::string_view vehicleAssetStem(CarClass);
