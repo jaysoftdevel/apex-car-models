@@ -142,10 +142,17 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
         // A GLB may split paint or glass into several primitives with the
         // same name. Keep motion history distinct within each LOD and reuse
         // the corresponding ordinal when the visible LOD changes.
-        auto key=std::string(group)+"/"+source.materialName;
-        const auto ordinal=occurrences[key][level]++;
-        key+="/"+std::to_string(ordinal);
-        part.id=ids.try_emplace(key,static_cast<uint32_t>(ids.size())).first->second;
+        if (source.continuation) {
+            // Upload chunks of one primitive always move as a unit. They
+            // must not consume extra IDs from the 256-slot vehicle range.
+            const auto& parts=lods_[level];
+            part.id=parts.at(parts.size()-2u).id;
+        } else {
+            auto key=std::string(group)+"/"+source.materialName;
+            const auto ordinal=occurrences[key][level]++;
+            key+="/"+std::to_string(ordinal);
+            part.id=ids.try_emplace(key,static_cast<uint32_t>(ids.size())).first->second;
+        }
         if (const auto panel=std::find_if(panelNames.begin(),panelNames.end(),[&](const auto& entry) {
                 return group==entry.first;
             }); panel!=panelNames.end()) part.panel=panel->second;
@@ -190,9 +197,28 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
             if (!backed) part.optics=OpticalSurface::Solid;
         }
     }
-    if (ids.size()+VehicleInternals::objectSlots+5u>256u)
-        throw std::runtime_error("Vehicle GLB exceeds its per-car draw ID range");
     internalIdBase_=static_cast<unsigned>(ids.size());
+    constexpr unsigned available=256u-VehicleInternals::objectSlots-5u;
+    if (internalIdBase_>available) {
+        // Preserve the usual stable IDs on ordinary cars. On high-material
+        // cars, co-moving surfaces share a previous model matrix. Node group
+        // distinguishes independent wheels, suspended brakes and body panels.
+        std::vector<const jsd::RigidModelPart*> motions;
+        for (auto& level:lods_) for (auto& part:level) {
+            const auto group=std::string_view(part.gpu->nodeName).substr(5);
+            const auto match=std::find_if(motions.begin(),motions.end(),[&](const auto* other) {
+                return std::string_view(other->nodeName).substr(5)==group &&
+                    other->transform.m==part.gpu->transform.m;
+            });
+            part.id=static_cast<uint32_t>(match-motions.begin());
+            if (match==motions.end()) {
+                if (motions.size()>=available)
+                    throw std::runtime_error("Vehicle GLB exceeds the independent moving-part ID range");
+                motions.push_back(part.gpu);
+            }
+        }
+        internalIdBase_=static_cast<unsigned>(motions.size());
+    }
 }
 VehicleArt::~VehicleArt()=default;
 
