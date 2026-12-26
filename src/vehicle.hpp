@@ -10,7 +10,7 @@ namespace relay {
 enum class CarClass { Boss302, GtrR35, ChallengerHellcat, AcuraNsx, Chiron300Plus, AudiTtRs, CorvetteC7, SupraA90, Nissan350z, ClassicHatchback, AudiRs7, HondaPrelude, ToyotaCorolla, HondaCivicFk8, PorscheCarrera2, NissanSkylineR34, TeslaModelSP100d, Nissan300zx, PorscheCaymanGt4, MercedesAmgGtR, SupraA80,
     QuarryRs, Ironwood57, MeridianR6, VeloraGt, CipherGt, ArgentX10, VesperR, CalderaR=29,
     AsterGts=51, LumenS4, CamaroV8, SolsticeGt, SolsticeR, Count=glb::first+glb::entries.size(),
-    GritlineCompact, GritlineSedan, GritlineWagon, GritlineRoadster, GritlineVan, GritlinePickup, GritlineLorry, Portliner, ModelCount };
+    GritlineCompact, GritlineSedan, GritlineWagon, GritlineRoadster, GritlineVan, GritlinePickup, GritlineLorry, Portliner, FirstNpc, ModelCount=FirstNpc+glb::npc.size() };
 // Count is the persistent catalog boundary. Traffic-only IDs never enter player saves.
 inline constexpr unsigned carCount=unsigned(CarClass::Count);
 inline constexpr unsigned carModelCount=unsigned(CarClass::ModelCount);
@@ -26,7 +26,22 @@ inline constexpr unsigned builtinFactoryCount=glb::first-retiredConceptSlots;
 constexpr bool glbSlot(CarClass model) {
     return unsigned(model)>=glb::first && unsigned(model)<carCount;
 }
+inline constexpr unsigned firstNpc=unsigned(CarClass::FirstNpc);
+constexpr bool npcGlb(CarClass model) {
+    return unsigned(model)>=firstNpc && unsigned(model)<carModelCount;
+}
+constexpr const glb::Entry& vehicleEntry(CarClass model) {
+    return npcGlb(model)?glb::npc.at(unsigned(model)-firstNpc):glb::entries.at(unsigned(model)-glb::first);
+}
+constexpr bool publicTransport(CarClass model) {
+    return npcGlb(model) && vehicleEntry(model).publicTransport;
+}
+constexpr unsigned truckSize(CarClass model) {
+    if (npcGlb(model)) return vehicleEntry(model).trafficSize;
+    return model==CarClass::Portliner?2u:model==CarClass::GritlineLorry?1u:0u;
+}
 constexpr bool activeGlbCar(CarClass model) {
+    if (npcGlb(model)) return true;
     return glbSlot(model) && !glb::entries[unsigned(model)-glb::first].stem.empty();
 }
 inline constexpr unsigned factoryCarCount=carCount-retiredConceptSlots;
@@ -71,8 +86,9 @@ constexpr bool importedCar(CarClass model) {
 constexpr bool trafficVariant(CarClass model) {
     return model>=CarClass::GritlineCompact && model<CarClass::ModelCount;
 }
-static_assert(glb::traffic.size()==carModelCount-unsigned(CarClass::GritlineCompact));
+static_assert(glb::traffic.size()==firstNpc-unsigned(CarClass::GritlineCompact));
 constexpr bool installedTraffic(CarClass model) {
+    if (npcGlb(model)) return true;
     return trafficVariant(model) && glb::traffic[unsigned(model)-unsigned(CarClass::GritlineCompact)];
 }
 constexpr CarClass availableModel(CarClass preferred) {
@@ -206,6 +222,10 @@ inline constexpr float superchargerTorquePerBar=.58f;
 std::ostream& writeTune(std::ostream&,const Tune&,TuneFormat=TuneFormat::Supercharger);
 bool readTune(std::istream&,Tune&,TuneFormat=TuneFormat::Supercharger);
 Setup setupFor(const CarSpec&, Tune);
+inline float tunedPeakTorque(const CarSpec& spec,const Setup& setup) {
+    return setup.torque*(1.f+setup.superchargerBoostBar*superchargerTorquePerBar)/
+           (1.f+spec.upgrades.superchargerBoostBar*superchargerTorquePerBar);
+}
 float tunedPowerKw(const CarSpec&,const Setup&);
 float steeringFromStick(float);
 

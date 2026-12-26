@@ -113,7 +113,7 @@ WheelPlane measureRim(const jsd::MeshAsset& mesh) {
 DriverFit::Rim fitRim(CarClass model,jsd::SceneAsset& asset,const WheelPlane& measured,const Mat4& basis) {
     // The top of the rim leans away from the driver. A lorry has a more
     // reclined steering column.
-    const float rake=(model==CarClass::GritlineLorry || model==CarClass::Portliner)?.53f:std::clamp(measured.rake,.21f,.54f);
+    const float rake=(truckSize(model)!=0u)?.53f:std::clamp(measured.rake,.21f,.54f);
     const auto tilt=wheelTilt(rake);
     const auto center=measured.center;
     const auto plane=rf::compose(center,tilt);
@@ -205,7 +205,7 @@ DriverFit alignCockpit(CarClass model,jsd::SceneAsset& asset,const VehicleFitmen
         const float station=anchors[index].station;
         const float heelStation=index<2u?std::clamp(hub.z+.25f,station+.53f,station+.86f):
             std::min(station+.54f,front.station-.30f);
-        const bool lorry=(model==CarClass::GritlineLorry || model==CarClass::Portliner);
+        const bool lorry=(truckSize(model)!=0u);
         cushions[index]=HeightSample{offsets[index],station,lorry?.47f:.15f};
         for (unsigned side=0;side<2u;++side)
             heels[index][side]=HeightSample{offsets[index]+(side==0u?-heelWidth:heelWidth),

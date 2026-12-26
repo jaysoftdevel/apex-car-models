@@ -149,7 +149,7 @@ constexpr CarSpec nissan350z{
 };
 constexpr CarSpec classicHatchback{
     "Gritline 16", "USED CITY HATCH", "FWD / 1.6L I4 / 5MT",
-    "A high-mileage three-door with faded maroon paint, rounded fenders and a modest 66 kW four-cylinder.",
+    "A high-mileage three-door with faded maroon paint, rounded fenders and a modest four-cylinder.",
     "Gritline 16 used vehicle calibration",
     {0.335f,0.045f,0.062f,1.f}, 985.f,128.f,3450.f,66.2f,5550.f,790.f,6300.f,
     4.06f,3.18f,1.f,0.616f,
@@ -181,7 +181,7 @@ constexpr std::array trafficBodies{
     TrafficBody{"Gritline Portliner 90","CONTAINER CARRIER","gritline-portliner",8.94f,3.70f,5.66f,8200.f,.44f,4.91f},
 };
 constexpr auto firstTrafficVariant=unsigned(CarClass::GritlineCompact);
-static_assert(firstTrafficVariant+trafficBodies.size()==carModelCount);
+static_assert(firstTrafficVariant+trafficBodies.size()==firstNpc);
 
 constexpr auto trafficSpecs=[] {
     std::array<CarSpec,trafficBodies.size()> result{};
@@ -410,6 +410,54 @@ constexpr CarSpec toyotaSupraA80{
 constexpr std::array cars{mustang,gtr,hellcat,nsx,chiron,audi,corvette,supra,nissan350z,classicHatchback,audiRs7,hondaPrelude,toyotaCorolla,hondaCivicFk8,porscheCarrera2,nissanSkylineR34,teslaP100d,nissan300zx,porscheCaymanGt4,mercedesAmgGtR,toyotaSupraA80};
 static_assert(cars.size()==legacyCarCount);
 
+// These are gameplay calibrations for geometry-only exports. They never add
+// a vehicle to the fleet. Save slots, file order and mesh complexity are unrelated
+// to a car's performance. Use the export ID, then its normalized display name.
+struct VehicleProfile {
+    std::string_view id, name;
+    CarClass base;
+    float output=1.f, mass=1.f;
+};
+constexpr VehicleProfile profileFor(const glb::Entry& row) {
+    using enum CarClass;
+    constexpr VehicleProfile profiles[]{
+        {"glb-car-01","CITY CAR A-SEGMENT",ClassicHatchback,.86f,.91f},
+        {"glb-car-02","URBAN HATCHBACK",ClassicHatchback},
+        {"glb-car-03","COMPACT SEDAN",HondaPrelude,.83f,.98f},
+        {"glb-car-04","CROSSOVER",QuarryRs,.82f,1.15f},
+        {"glb-car-05","LIFTBACK",HondaPrelude},
+        {"glb-car-06","WAGON",QuarryRs,.90f,1.10f},
+        {"glb-car-08","NOTCHBACK",QuarryRs},
+        {"glb-car-09","MPV",HondaPrelude,1.08f,1.25f},
+        {"glb-car-10","WARM HATCH",HondaPrelude,1.12f,.93f},
+        {"glb-car-11","FASTBACK COUPE",AsterGts,.84f,.97f},
+        {"glb-car-12","SPORT ROADSTER",LumenS4},
+        {"glb-car-13","CLUBSPORT HATCH",CalderaR},
+        {"glb-car-14","TARGA SPORT",MeridianR6,.94f,1.04f},
+        {"glb-car-15","SPORTBACK",AsterGts},
+        {"glb-car-16","SPORT COUPE",MeridianR6},
+        {"glb-car-17","SHOOTING BRAKE",VesperR,1.f,1.09f},
+        {"glb-car-18","BERLINETTA",SolsticeGt},
+        {"glb-car-19","GT FASTBACK",CipherGt},
+        {"glb-car-20","TRACK COUPE",CalderaR,1.2f,.96f},
+        {"glb-car-22","TRACK WIDEBODY",VeloraGt,.94f,1.03f},
+        {"glb-car-23","MID SUPER COUPE",ArgentX10},
+        {"glb-car-24","DOWNFORCE SPEEDSTER",ArgentX10,1.04f,.88f},
+        {"glb-car-25","GT MUSCLE",CamaroV8},
+        {"glb-car-26","TIME ATTACK",VeloraGt,1.15f,.90f},
+        {"glb-car-27","GT3 ENDURANCE",SolsticeR,.84f,.97f},
+        {"glb-car-28","TUNED MUSCLE",CamaroV8,1.31f,1.02f},
+        {"glb-car-29","MID GT",VeloraGt},
+        {"glb-car-30","ULTIMATE AERO",SolsticeR,1.18f,.95f}
+    };
+    for (const auto& profile:profiles) if (profile.id==row.stem) return profile;
+    for (const auto& profile:profiles) if (profile.name==row.selector) return profile;
+    if (row.length<4.05f && row.height>1.3f) return {{},{},ClassicHatchback};
+    if (row.height<1.23f && row.width>1.85f) return {{},{},ArgentX10};
+    if (row.length>4.75f) return {{},{},AsterGts};
+    return {{},{},QuarryRs};
+}
+
 CarSpec withMeasuredAerodynamics(CarSpec spec,std::string_view model) {
     const auto found=std::ranges::find(vehicleAeroGeometry,model,&VehicleAeroGeometry::model);
     if (found==vehicleAeroGeometry.end()) throw std::logic_error("Missing aerodynamic geometry for "+std::string(model));
@@ -459,14 +507,29 @@ const CarSpec& carSpec(CarClass car) {
         }
         // Geometry supplies the chassis and wheel dimensions. Use a known, fully
         // calibrated powertrain and suspension when the asset has no drivetrain data.
-        for (unsigned slot=glb::first;slot<carCount;++slot) {
-            const auto& row=glb::entries[slot-glb::first];
+        for (unsigned slot=glb::first;slot<carModelCount;++slot) {
+            if (slot>=carCount && slot<firstNpc) continue;
+            const auto& row=vehicleEntry(CarClass(slot));
             auto& spec=result[slot];
-            spec=result[unsigned(CarClass::QuarryRs)];
+            const auto profile=profileFor(row);
+            const auto base=row.trafficSize==2?CarClass::Portliner:
+                            row.trafficSize==1?CarClass::GritlineLorry:profile.base;
+            spec=result[unsigned(base)];
             if (row.stem.empty()) continue; // Reserved save slot for a removed asset
+            // Keep the calibrated torque curve when only one rating is given.
+            const float output=row.powerKw>0.f?row.powerKw/spec.powerKw:
+                               row.torqueNm>0.f?row.torqueNm/spec.torque:row.trafficSize?1.f:profile.output;
+            const float weight=row.massKg>0.f?row.massKg/spec.mass:row.trafficSize?1.f:profile.mass;
+            spec.powerKw=row.powerKw>0.f?row.powerKw:spec.powerKw*output;
+            spec.torque=row.torqueNm>0.f?row.torqueNm:spec.torque*output;
+            spec.mass=row.massKg>0.f?row.massKg:spec.mass*weight;
+            spec.spring*=weight;
+            spec.brakeTorque*=weight;
             spec.name=row.name;
             spec.selectorName=row.selector;
-            spec.reference="GLB import / Quarry RS calibration";
+            if (row.publicTransport) spec.steeringLockDegrees=45.f; // Rigid low-floor bus rack
+            spec.reference=row.publicTransport?"GLB import / public transport":"GLB import / vehicle calibration";
+            spec.description=spec.drivetrain;
             spec.color={1,1,1,1};
             const float areaScale=(row.width*row.height)/(spec.width*spec.height);
             spec.dragArea*=areaScale;
@@ -486,7 +549,7 @@ const CarSpec& carSpec(CarClass car) {
                 spec.upgrades.brakeDiameter[axle]=1.08f*spec.wheelRadii[axle];
             }
         }
-        for (unsigned i=firstTrafficVariant;i<result.size();++i)
+        for (unsigned i=firstTrafficVariant;i<firstNpc;++i)
             result[i]=withMeasuredAerodynamics(result[i],trafficBodies[i-firstTrafficVariant].asset);
         return result;
     }();
@@ -497,7 +560,7 @@ unsigned importedCarPrice(CarClass car) {
 }
 std::string_view vehicleAssetStem(CarClass car) {
     car=availableModel(car);
-    if (activeGlbCar(car)) return glb::entries[unsigned(car)-glb::first].stem;
+    if (activeGlbCar(car)) return vehicleEntry(car).stem;
     if (trafficVariant(car)) return trafficBodies.at(unsigned(car)-firstTrafficVariant).asset;
     return car==CarClass::HondaPrelude?std::string_view("daybreak-20"):carSpec(car).soundProfile;
 }
@@ -555,8 +618,7 @@ Setup setupFor(const CarSpec& spec,Tune tune) {
     };
 }
 float tunedPowerKw(const CarSpec& spec,const Setup& setup) {
-    const float ratedBoostGain=1.f+spec.upgrades.superchargerBoostBar*superchargerTorquePerBar;
-    return spec.powerKw*(setup.torque/spec.torque)*(1.f+setup.superchargerBoostBar*superchargerTorquePerBar)/ratedBoostGain;
+    return spec.powerKw*(tunedPeakTorque(spec,setup)/spec.torque);
 }
 
 } // namespace relay

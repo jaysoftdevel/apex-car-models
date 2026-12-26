@@ -388,7 +388,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
                 VehicleLampKind::FrontSignal:VehicleLampKind::RearSignal):VehicleLampKind::Count;
         if (kind!=VehicleLampKind::Count) {
             const unsigned side=part.panel==CrashPart::RightHeadlight || part.panel==CrashPart::RightTaillight?1u:0u;
-            const auto& lamp=glb::entries[unsigned(car_)-glb::first].lamps[2u*unsigned(kind)+side];
+            const auto& lamp=vehicleEntry(car_).lamps[2u*unsigned(kind)+side];
             if (lamp.gain>0.f) {
                 // Preserve brake, indicator, damage and daylight modulation from the base pass.
                 const float power=std::max({material.emissive.r,material.emissive.g,material.emissive.b})*lamp.gain;
@@ -657,7 +657,7 @@ V3 VehicleArt::deformedPoint(const Damage& damage,V3 point) const {
 }
 Color VehicleArt::headlightTint() const {
     if (activeGlbCar(car_)) {
-        const auto& lamps=glb::entries[unsigned(car_)-glb::first].lamps;
+        const auto& lamps=vehicleEntry(car_).lamps;
         for (unsigned side=0;side<2;++side) {
             const auto& source=lamps[side];
             if (source.gain>0.f) return {source.r,source.g,source.b,1.f};
