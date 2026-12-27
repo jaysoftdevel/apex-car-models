@@ -1,6 +1,7 @@
 #pragma once
 
 #include "roadside_audio.hpp"
+#include "weather_synth.hpp"
 
 #include <jsd/pcm_audio.hpp>
 #include <frontier/math.hpp>
@@ -262,6 +263,7 @@ private:
     StereoGain playerHornGain_;
     unsigned playerHornProfile_=~0u;
     jsd::audio::OnePole ambientTone_;
+    WeatherSynth weatherSynth_;
     float volume_{},rain_{},wind_{},ambienceCutoff_{};
     float inverseRate_{},smoothGain_{},smoothPitch_{},smoothLoad_{},smoothPower_{},bodyCutoff_{};
     float bassLowCutoff_{},bassSubCutoff_{};

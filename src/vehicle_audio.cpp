@@ -1380,25 +1380,27 @@ void VehicleAudio::mixPlayerHorn(std::span<float> stereo) noexcept {
 void VehicleAudio::mixAmbient(std::span<float> stereo) noexcept {
     const auto& wind=effect(VehicleEffect::Wind);
     const auto& rain=effect(VehicleEffect::Rain);
-    const bool windActive=!wind.samples.empty() && wind_+targets_.wind>audible;
-    const bool rainActive=!rain.samples.empty() && rain_+targets_.rain>audible;
+    weatherSynth_.prepare(rate_);
+    const bool windActive=wind_+targets_.wind>audible;
+    const bool rainActive=rain_+targets_.rain>audible;
     const float windRate=float(wind.sampleRate)*inverseRate_,rainRate=float(rain.sampleRate)*inverseRate_;
     const float cutoff=jsd::audio::OnePole::coefficient(targets_.cabin?1650.f:11200.f,rate_);
     for (std::size_t i=0;i+1<stereo.size();i+=2) {
         float air=0.f;
         if (windActive) {
             smooth(wind_,targets_.wind,smoothPitch_);
-            air+=ambient_[0].next(wind,windRate,true)*wind_;
+            if (!wind.samples.empty()) air+=ambient_[0].next(wind,windRate,true)*wind_;
         }
         if (rainActive) {
             smooth(rain_,targets_.rain,smoothPitch_);
-            air+=ambient_[1].next(rain,rainRate,true)*rain_;
+            if (!rain.samples.empty()) air+=ambient_[1].next(rain,rainRate,true)*rain_;
         }
         smooth(ambienceCutoff_,cutoff,smoothLoad_);
         air=ambientTone_.process(air,ambienceCutoff_);
         smooth(volume_,targets_.volume,smoothGain_);
-        stereo[i]=(stereo[i]+air)*volume_;
-        stereo[i+1]=(stereo[i+1]+air*.93f)*volume_;
+        const auto detail=weatherSynth_.next(windActive?wind_:0.f,rainActive?rain_:0.f,targets_.cabin);
+        stereo[i]=(stereo[i]+air+detail[0])*volume_;
+        stereo[i+1]=(stereo[i+1]+air*.93f+detail[1])*volume_;
         limiter_.process(stereo[i],stereo[i+1]);
     }
 }
