@@ -36,11 +36,14 @@ class VehicleArt {
 public:
     VehicleArt(gfx::Renderer&,CarClass);
     ~VehicleArt();
+    bool hasAuthoredLights() const { return rig_.authored(); }
+    void drawAuthoredLights(const Mat4&,VehicleLampState,uint64_t instance) const;
     CarClass model() const { return car_; }
     const VehicleFitment& fitment() const { return fitment_; }
     unsigned draw(const Mat4& pose,const VehicleLook&,std::span<const Wheel> wheels,float distance,
               uint64_t objectId,bool priority,unsigned detail=2,const VehicleStructureView* view=nullptr);
     void fragment(const Mat4& pose,CrashPart,V3 pivot,std::span<const PanelScar>,Color,const BodyStyle&,uint64_t objectId);
+    bool requestParked(float distance,unsigned detail);
     void preloadParked(float distance,unsigned detail);
     void park(float distance,const VehicleLook&,float rideOffset=0.f,unsigned detail=2,
               const VehicleStructureView* view=nullptr);
@@ -50,6 +53,7 @@ public:
         return lamps_[level][unsigned(kind)][side];
     }
     const BrakeGeometry& brakes(unsigned level) const { return brakes_[level]; }
+    bool usesFittedCockpit() const { return fittedCockpit_; }
     V3 driverEye() const { return driver_.eyes; }
     const DriverFit& driverFit() const { return driver_; }
     const std::optional<std::array<V3,4>>& windshieldCorners() const { return windshieldCorners_; }
@@ -80,7 +84,9 @@ private:
     CarClass car_;
     VehicleFitment fitment_;
     DriverFit driver_;
+    bool fittedCockpit_{};
     std::optional<std::array<V3,4>> windshieldCorners_;
+    VehicleLightRig rig_;
     VehicleLamps lamps_;
     BrakeLenses brakes_;
     VehicleInternals internals_;

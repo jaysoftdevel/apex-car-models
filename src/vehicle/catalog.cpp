@@ -555,6 +555,12 @@ const CarSpec& carSpec(CarClass car) {
     }();
     return fleet.at(unsigned(car));
 }
+CarClass engineCalibration(CarClass model) {
+    // Keep mixer indices independent of GLB slot order, including traffic-only slots.
+    if (truckSize(model) || publicTransport(model)) return CarClass::Ironwood57;
+    if (activeGlbCar(model)) return profileFor(vehicleEntry(model)).base;
+    return vehicleCalibrationFamily(model);
+}
 unsigned importedCarPrice(CarClass car) {
     return importedCatalog.at(factoryCarIndex(vehicleCalibrationFamily(car))-legacyCarCount).price;
 }

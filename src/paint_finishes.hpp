@@ -1,6 +1,6 @@
 #pragma once
 
-#include "vehicle.hpp"
+#include "workshop.hpp"
 #include <iosfwd>
 
 namespace relay {
@@ -16,7 +16,7 @@ struct PaintFinish {
 };
 inline constexpr std::array paintFinishes{
     PaintFinish{"Factory paint",{},0,{.21f,.31f,.90f,.17f}},
-    PaintFinish{"Graphite metallic",{.09f,.118f,.15f,1.f},380,{.38f,.31f,.92f,.167f}},
+    PaintFinish{"Graphite",{.09f,.118f,.15f,1.f},380,{.38f,.31f,.92f,.167f}},
     PaintFinish{"Pearl white",{.82f,.86f,.91f,1.f},860,{.15f,.34f,.93f,.170f}},
     PaintFinish{"Laguna blue",{.026f,.22f,.49f,1.f},740,{.24f,.30f,.93f,.151f}},
     PaintFinish{"British green",{.033f,.195f,.105f,1.f},740,{.075f,.33f,.92f,.176f}},
@@ -26,13 +26,43 @@ inline constexpr std::array paintFinishes{
     PaintFinish{"Midnight violet",{.18f,.077f,.29f,1.f},890,{.31f,.31f,.93f,.159f}}
 };
 
+// IDs 0..8 retain their original price and optics in existing garages. The
+// high part of this byte selects the coating independently of the colour.
+// Keep the stride fixed even if more finishes are added in future.
+enum class Coating : unsigned { Original, Gloss, Metallic, Pearl, Matte, Satin, Shift };
+struct PaintMode {
+    std::string_view name;
+    PaintResponse optics;
+    unsigned premium;
+};
+inline constexpr std::array paintModes{
+    PaintMode{"Original",{},0},
+    PaintMode{"Solid gloss",{.025f,.275f,.98f,.122f},160},
+    PaintMode{"Metallic",{.72f,.295f,.91f,.165f},350},
+    PaintMode{"Pearlescent",{.22f,.26f,.96f,.145f},540},
+    PaintMode{"Matte",{.025f,.79f,.045f,.64f},220},
+    PaintMode{"Satin",{.115f,.505f,.34f,.38f},260},
+    PaintMode{"Color shift",{.46f,.235f,.96f,.126f},720}
+};
+inline constexpr unsigned paintStride=9;
+inline constexpr unsigned paintCount=paintStride*unsigned(paintModes.size());
+static_assert(paintFinishes.size()==paintStride && paintCount<=256u);
+inline constexpr bool validPaint(unsigned code) { return code<paintCount; }
+inline constexpr unsigned paintBase(unsigned code) { return validPaint(code)?code%paintStride:0u; }
+inline constexpr unsigned paintMode(unsigned code) { return validPaint(code)?code/paintStride:0u; }
+inline constexpr unsigned selectPaint(unsigned color,unsigned mode) {
+    return color<paintStride && mode<paintModes.size()?color+paintStride*mode:0u;
+}
+inline constexpr unsigned paintPrice(unsigned code) {
+    return paintFinishes[paintBase(code)].price+paintModes[paintMode(code)].premium;
+}
 inline constexpr unsigned paintUnlockLevel(unsigned finish) {
     constexpr std::array<unsigned,paintFinishes.size()> levels{1,1,7,3,4,15,12,17,14};
-    return finish<levels.size()?levels[finish]:21u;
+    return validPaint(finish)?levels[paintBase(finish)]:21u;
 }
 
 inline Color paintColor(unsigned finish,Color factory) {
-    return finish>0 && finish<paintFinishes.size()?paintFinishes[finish].color:factory;
+    return paintBase(finish)?paintFinishes[paintBase(finish)].color:factory;
 }
 
 inline PaintResponse factoryPaintResponse(float metallic,float roughness,float coat,float coatRoughness) {
@@ -46,7 +76,12 @@ inline PaintResponse factoryPaintResponse(float metallic,float roughness,float c
 }
 
 inline PaintResponse paintResponse(unsigned finish,PaintResponse factory) {
-    return finish>0 && finish<paintFinishes.size()?paintFinishes[finish].optics:factory;
+    if (paintMode(finish)) return paintModes[paintMode(finish)].optics;
+    return paintBase(finish)?paintFinishes[paintBase(finish)].optics:factory;
+}
+
+inline BodyKit paintQuote(unsigned code) {
+    return {paintFinishes[paintBase(code)].name,{},paintUnlockLevel(code),paintPrice(code)};
 }
 
 // A part uses its supplier's material at zero. The remaining choices are the

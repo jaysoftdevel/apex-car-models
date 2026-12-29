@@ -1,4 +1,7 @@
 #include "vehicle_lamps.hpp"
+#include <frontier/punctual.hpp>
+#include <jsd/detail/json.hpp>
+#include <cctype>
 
 #include <algorithm>
 #include <array>
@@ -6,6 +9,94 @@
 #include <string_view>
 
 namespace relay {
+
+VehicleLightRig::VehicleLightRig(const jsd::SceneAsset& asset) {
+    if (asset.lights.empty()) return;
+    const auto pose=jsd::sampleAnimation(asset,-1,0.f,false);
+    sources_.reserve(asset.lights.size());
+    for (const auto& entry:asset.lights) {
+        Source src;
+        src.light=rf::gfx::transformPunctual(entry.light,pose.at(entry.node));
+        // Vehicle controls are optional. A bare KHR light is always powered
+        // unless its name identifies a switched circuit.
+        using Json=nlohmann::json;
+        const auto extras=Json::parse(entry.extras,nullptr,false);
+        const Json empty=Json::object();
+        const auto& meta=extras.is_object() && extras.contains("vehicleLight") &&
+            extras.at("vehicleLight").is_object()?extras.at("vehicleLight"):empty;
+        const auto text=[&](const char* key) {
+            return meta.contains(key) && meta.at(key).is_string()?meta.at(key).get<std::string>():std::string{};
+        };
+        auto role=text("role");
+        auto control=text("control");
+        if (role.empty() && control.empty()) role=asset.nodes.at(entry.node).name+" "+entry.name;
+        std::string label=control+" "+role;
+        for (char& ch:label) ch=char(std::tolower(static_cast<unsigned char>(ch)));
+        auto has=[&](std::string_view word) { return label.find(word)!=std::string::npos; };
+        // Bank indices follow the geometry, not an exporter's left/right convention.
+        const auto origin=rf::transformPoint(pose.at(entry.node),{});
+        src.bank=unsigned(origin.x>0.f);
+        src.signalMask=1u<<src.bank;
+        if (has("indicator")||has("signal")||has("turn_")||has("blinker")) {
+            src.control=Control::Indicator;
+            const bool front=text("end").empty()?(has("front")||(!has("rear")&&origin.z>0)):text("end")=="front";
+            src.lens=front?VehicleLampKind::FrontSignal:VehicleLampKind::RearSignal;
+            if (has("turn_left")||text("side")=="left") src.signalMask=2u;
+            else if (has("turn_right")||text("side")=="right") src.signalMask=1u;
+        } else if (has("reverse")||has("backup")) {
+            src.control=Control::Reverse;
+            src.lens=VehicleLampKind::Reverse;
+        } else if (has("brake")||has("stoplight")||has("stop_lamp")||has("stop light")) {
+            src.control=Control::Brake;
+            src.lens=VehicleLampKind::Tail;
+            separateBrake_=true;
+        } else if (has("tail")) {
+            src.control=Control::Tail;
+            src.lens=VehicleLampKind::Tail;
+        } else if (has(" head")||has("headlight")||has("headlamp")||has("low_beam")||has("high_beam")) {
+            src.control=Control::Running;
+            src.lens=VehicleLampKind::Head;
+        }
+        src.onIntensity=src.light.intensity;
+        if (src.control!=Control::Always && src.onIntensity==0.f &&
+            meta.contains("onIntensityCd") && meta.at("onIntensityCd").is_number()) {
+            const auto peak=meta.at("onIntensityCd").get<float>();
+            if (std::isfinite(peak) && peak>0.f) src.onIntensity=peak;
+        }
+        sources_.push_back(src);
+    }
+}
+
+float VehicleLightRig::intensity(const Source& src,VehicleLampState state) const {
+    switch (src.control) {
+    case Control::Running: return state.running?src.onIntensity:0.f;
+    case Control::Tail: return state.running || (state.brake && !separateBrake_)?src.onIntensity:0.f;
+    case Control::Brake: return state.brake?src.onIntensity:0.f;
+    case Control::Indicator: return (state.indicators&src.signalMask)?src.onIntensity:0.f;
+    case Control::Reverse: return state.reverse?src.onIntensity:0.f;
+    default: return src.light.intensity;
+    }
+}
+
+rf::gfx::Light VehicleLightRig::sample(size_t index,const rf::Mat4& chassis,VehicleLampState state) const {
+    const auto& src=sources_.at(index);
+    auto l=src.light;
+    l.intensity=intensity(src,state);
+    return l.intensity>0.f?rf::gfx::transformPunctual(l,chassis):l;
+}
+
+rf::Color VehicleLightRig::lens(VehicleLampKind kind,unsigned bank,VehicleLampState state,bool stop) const {
+    rf::Color result{0,0,0,1};
+    for (const auto& src:sources_) {
+        if (src.lens!=kind || (!stop && bank!=src.bank) || (stop && src.control!=Control::Brake)) continue;
+        if (intensity(src,state)<=0.f) continue;
+        result.r=std::max(result.r,src.light.color.r);
+        result.g=std::max(result.g,src.light.color.g);
+        result.b=std::max(result.b,src.light.color.b);
+    }
+    return result;
+}
+
 
 namespace {
 using rf::V3;
@@ -106,6 +197,8 @@ VehicleLamps readVehicleLamps(const jsd::SceneAsset& asset,float massCenter) {
     for (std::size_t i=0;i<asset.nodes.size();++i) {
         std::string_view name=asset.nodes[i].name;
         if (!name.starts_with("Optics/")) continue;
+        if (std::any_of(asset.lights.begin(),asset.lights.end(),
+                        [i](const auto& source){return source.node==i;})) continue;
         name.remove_prefix(7);
         if (name.size()<3 || name[0]<'0' || name[0]>=char('0'+vehicleMeshLods) || name[1]!='/')
             throw std::runtime_error("Invalid vehicle optic detail level "+asset.nodes[i].name);

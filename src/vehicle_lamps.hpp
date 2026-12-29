@@ -8,6 +8,34 @@ namespace relay {
 
 enum class VehicleLampKind : unsigned { Head, Tail, Reverse, FrontSignal, RearSignal, Count };
 
+struct VehicleLampState {
+    bool running{},brake{},reverse{};
+    unsigned indicators{};
+};
+
+// Preserve every instance. Only the optional lens display maps to a fixed pair
+// of banks. A dark/unrecognized emitter still owns the rig and vetoes fallback.
+class VehicleLightRig {
+public:
+    explicit VehicleLightRig(const jsd::SceneAsset&);
+    bool authored() const { return !sources_.empty(); }
+    size_t size() const { return sources_.size(); }
+    rf::gfx::Light sample(size_t index,const rf::Mat4& chassis,VehicleLampState) const;
+    rf::Color lens(VehicleLampKind,unsigned bank,VehicleLampState,bool stop=false) const;
+private:
+    enum class Control { Always, Running, Tail, Brake, Reverse, Indicator };
+    struct Source {
+        rf::gfx::Light light;
+        Control control{Control::Always};
+        VehicleLampKind lens{VehicleLampKind::Count};
+        unsigned bank{},signalMask{};
+        float onIntensity{};
+    };
+    float intensity(const Source&,VehicleLampState) const;
+    std::vector<Source> sources_;
+    bool separateBrake_{};
+};
+
 struct VehicleLamp {
     rf::V3 position{}, normal{}, span{}, crossSpan{};
     float radius() const;

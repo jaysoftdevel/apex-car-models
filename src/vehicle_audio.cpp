@@ -550,13 +550,25 @@ EngineAudioProfile loadCarEngineAudioProfile(const std::filesystem::path& engine
     const auto& spec=carSpec(car);
     EngineAudioProfile profile;
     try {
-        profile=readEngineProfile(engines/spec.soundProfile,true,spec.idle);
+        // Preserve the electric drivetrain and legacy fallback for partial installations.
+        if (!spec.electric) {
+            const char* bank=spec.cylinders<=4?"relay-i4":spec.cylinders<=6?"relay-i6":
+                             spec.cylinders<=8?"relay-v8":"relay-v10";
+            try {
+                profile=readEngineProfile(engines/bank,false,spec.idle);
+            } catch (const std::runtime_error& error) {
+                std::clog<<"Apex Relay audio "<<bank<<" unavailable ("<<error.what()<<")\n";
+            }
+        }
+        if (profile.layers.empty()) profile=readEngineProfile(engines/spec.soundProfile,true,spec.idle);
     } catch (const std::runtime_error& error) {
         std::clog<<"Apex Relay audio "<<spec.soundProfile<<" unavailable ("<<error.what()<<")\n";
     }
     profile.w16=car==CarClass::Chiron300Plus && profile.layers.empty();
-    profile.voicing=engineVoicings.at(factoryCarIndex(vehicleCalibrationFamily(car)));
+    profile.voicing=engineVoicings.at(factoryCarIndex(engineCalibration(car)));
     profile.voicing.firingOrder=spec.electric?0u:unsigned(spec.cylinders);
+    if (profile.layers.size()>=8 && !profile.lift.pcm.samples.empty())
+        profile.voicing.idlePulse*=.26f;
     return profile;
 }
 
@@ -1014,6 +1026,7 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
     const auto* neutral=profile && !profile->neutral.pcm.samples.empty()?&profile->neutral:nullptr;
     const bool w16=profile && profile->w16 && samples.empty();
     const bool combustion=profile && profile->voicing.firingOrder;
+    const bool layered=profile && samples.size()>=8 && !profile->lift.pcm.samples.empty();
     const auto& waves=engineWaves();
     const auto& skid=effect(VehicleEffect::Skid);
     const auto& brake=effect(VehicleEffect::Brake);
@@ -1152,9 +1165,9 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
                     smooth(voice.idlePulse,idlePulseTarget,smoothLoad_);
                     sample*=1.f+voice.idlePulse*waveSample(waves.idleCadence,voice.cycles);
                 }
-                if (combustion) {
-                    // Recorded takes set the timbre. The firing pulse adds low-speed
-                    // body and sustains the tone through quiet or opposing samples.
+                // Complete multi-load banks already carry the engine order.
+                // Sparse or missing legacy recordings need gap support.
+                if (combustion && !layered) {
                     const float support=samples.empty()?rf::mix(.24f,.46f,voice.power):
                         .046f*voice.idleBody+.128f*(1.f-ease(.00115f,.0081f,voice.blendPower));
                     sample+=support*combustionSound(waves,profile->voicing,voice.cycles,cycleStep,
@@ -1195,7 +1208,7 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
             const float phase=voice.chargerPhase+.014f*voice.combustionDrift;
             const float whine=.62f*waveSample(waves.sine,phase)+
                 .135f*waveSample(waves.sine,2.f*phase+.17f)+.034f*waveSample(waves.sine,3.f*phase+.34f);
-            add(output,whine+.30f*air,voice.chargerGain);
+            add(output,layered?.32f*whine+.24f*air:whine+.30f*air,voice.chargerGain);
             add(output,air,voice.bypassGain);
         }
         for (unsigned j=0;j<tireCount;++j) {

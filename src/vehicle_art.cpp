@@ -3,6 +3,7 @@
 #include "vehicle_shadow.hpp"
 #include "scene/registration.hpp"
 #include "scene/windshield_glass.hpp"
+#include "scene/fitted_cockpit.hpp"
 #include <frontier/platform.hpp>
 
 #include <algorithm>
@@ -119,10 +120,11 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
     : renderer_(renderer),car_(car),fitment_(car,asset),
       driver_(alignCockpit(car,asset,fitment_)),
       windshieldCorners_(scene_detail::frontGlassCorners(asset,carSpec(car).massCenter())),
+      rig_(asset),
       lamps_(readVehicleLamps(asset,carSpec(car).massCenter())),
       brakes_(readBrakeLenses(asset,carSpec(car).massCenter())),
       internals_(renderer,carSpec(car),asset),
-      model_(renderer,vehicle_shadow::withCasters(std::move(asset),fitment_.body().min.z,fitment_.body().max.z),
+      model_(renderer,vehicle_shadow::withCasters(std::move(asset),fitment_.body().min.z,fitment_.body().max.z,playableCar(car)),
              profile.deferred,jsd::RigidTextureStorage::Compressed) {
     std::unordered_map<std::string,uint32_t> ids;
     std::unordered_map<std::string,std::array<unsigned,vehicleMeshLods>> occurrences;
@@ -197,6 +199,15 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
             if (!backed) part.optics=OpticalSurface::Solid;
         }
     }
+    // Some exported cars bake the windshield into a single opaque paint
+    // atlas. Decide once per car, including the streaming LOD used at startup.
+    // Switching LOD must never seal the driver's view for a few frames.
+    if (playableCar(car_) && activeGlbCar(car_)) {
+        const auto clearPane=[](const Part& part){ return part.optics==OpticalSurface::Windshield; };
+        fittedCockpit_=!windshieldCorners_ || !std::ranges::any_of(lods_[0],clearPane) ||
+                        !std::ranges::any_of(lods_[1],clearPane);
+        if (fittedCockpit_) windshieldCorners_=scene_detail::fittedGlass(driver_.eyes,carSpec(car_).width);
+    }
     internalIdBase_=static_cast<unsigned>(ids.size());
     constexpr unsigned available=256u-VehicleInternals::objectSlots-5u;
     if (internalIdBase_>available) {
@@ -263,7 +274,8 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         material.wetness=rf::clamp(look.wetness);
         material.dust=rf::clamp(look.dirt);
     } else if (name.starts_with("Paint")) {
-        vehicle_material::installedPaint(material,look.paint,look.style,part.panel,look.wetness,look.dirt);
+        const auto pigment=vehicle_material::bodyPigment(name);
+        vehicle_material::installedPaint(material,look.paint,look.style,part.panel,look.wetness,look.dirt,pigment);
         if (look.npc) vehicle_material::npcLacquer(material);
     } else if (name=="Satin alloy" || name=="Chrome") {
         const bool brushed=name=="Satin alloy";
@@ -312,7 +324,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
             vehicle_material::installedTint(material,look.style,part.panel==CrashPart::RearWindow);
         if (look.npc) vehicle_material::npcGlass(material,part.optics,part.panel==CrashPart::RearWindow);
     } else if (name=="Head projector" || name=="Head cover" || name=="Daytime ring") {
-        const auto lamp=headlightTint();
+        const auto lamp=hasAuthoredLights()?Color{1,1,1,1}:headlightTint();
         const auto cover=vehicle_material::lampCoverResponse(look.wetness,look.dirt,lampOutput);
         const float circuit=look.damage?1.f-.61f*look.damage->engine:1.f;
         const float frontPower=look.headlight+look.frontLampFill;
@@ -381,19 +393,23 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
             material.probeReflectionsOnly=true;
         }
     }
-    if (generated) {
-        const auto kind=name=="Head projector"?VehicleLampKind::Head:
-            name=="Tail lens"?VehicleLampKind::Tail:name=="Reverse lens"?VehicleLampKind::Reverse:
-            name=="Indicator lens"?(part.panel==CrashPart::LeftHeadlight || part.panel==CrashPart::RightHeadlight?
-                VehicleLampKind::FrontSignal:VehicleLampKind::RearSignal):VehicleLampKind::Count;
-        if (kind!=VehicleLampKind::Count) {
+    if (hasAuthoredLights()) {
+        // Only the lens material uses display-space gains. Scene illumination
+        // comes from the untouched photometric source, once per instance.
+        using Kind=VehicleLampKind;
+        const auto kind=(name=="Head projector" || name=="Daytime ring" || name=="Head cover")?Kind::Head:
+            (name=="Tail lens" || name=="Stop lens" || name=="Tail cover")?Kind::Tail:
+            name=="Reverse lens"?Kind::Reverse:name=="Indicator lens"?
+                (part.panel==CrashPart::LeftHeadlight || part.panel==CrashPart::RightHeadlight?
+                    Kind::FrontSignal:Kind::RearSignal):Kind::Count;
+        if (kind!=Kind::Count) {
             const unsigned side=part.panel==CrashPart::RightHeadlight || part.panel==CrashPart::RightTaillight?1u:0u;
-            const auto& lamp=vehicleEntry(car_).lamps[2u*unsigned(kind)+side];
-            if (lamp.gain>0.f) {
-                // Preserve brake, indicator, damage and daylight modulation from the base pass.
-                const float power=std::max({material.emissive.r,material.emissive.g,material.emissive.b})*lamp.gain;
-                material.emissive={power*lamp.r,power*lamp.g,power*lamp.b,1.f};
-            }
+            const auto color=rig_.lens(kind,side,{look.headlight>0.f,look.brake>0.f,look.reverse,look.indicators},
+                                      name=="Stop lens");
+            const auto power=std::max({material.emissive.r,material.emissive.g,material.emissive.b});
+            material.emissive={power*color.r,power*color.g,power*color.b,1.f};
+        } else if (name=="Registration light" || name=="Glassport registration") {
+            material.emissive={0,0,0,1};
         }
     }
     const bool rearCover=part.optics==OpticalSurface::TailCover;
@@ -431,13 +447,25 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     return material;
 }
 
+void VehicleArt::drawAuthoredLights(const Mat4& pose,VehicleLampState state,uint64_t instance) const {
+    if (!hasAuthoredLights()) return;
+    const auto chassis=pose*rf::compose({0,0,-carSpec(car_).massCenter()});
+    for (size_t i=0;i<rig_.size();++i) {
+        auto light=rig_.sample(i,chassis,state);
+        if (light.intensity<=0.f || light.color.r+light.color.g+light.color.b<=0.f) continue;
+        light.shadowId=(1ull<<61)|(instance<<24)|uint64_t(i+1);
+        renderer_.light(light);
+    }
+}
+
 unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std::span<const Wheel> wheels,float distance,
                       uint64_t objectId,bool priority,unsigned detail,const VehicleStructureView* view) {
     const auto& car=carSpec(car_);
     // Give nearby rivals and traffic the same reflective finish as the player's
     // car. Fall back to the local probes when a car is small in the frame.
+    const bool hero=priority && !requestedLook.npc && requestedLook.drawInCamera;
     const bool screenPaint=(priority || distance<24.f) && requestedLook.drawInCamera &&
-        renderer_.settings().effective.reflections>=gfx::Quality::High;
+        renderer_.settings().effective.reflections>=(hero?gfx::Quality::Medium:gfx::Quality::High);
     const int textureEdge=priority || distance<24.f?4096:distance<70.f?512:256;
     if (requestedLook.drawInCamera) model_.requestTextures(textureEdge,distance*(priority?.30f:1.f));
     auto look=requestedLook;
@@ -566,12 +594,38 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         gfx::Draw draw;
         draw.mesh=part.gpu->mesh;
         draw.material=finish(part,look,lamp);
-        if (part.corner>=0?stable:solidBody) draw.material.castShadow=false;
+        const auto& name=part.gpu->materialName;
+        const bool appendage=hero && (group=="wing" || group=="wing_strut" || group.starts_with("mirror"));
+        // The hull generator excludes these silhouettes. Let them follow
+        // their animated poses without casting a second copy of the body.
+        if (part.corner>=0?stable:(solidBody && !appendage)) draw.material.castShadow=false;
         else if (stable && draw.material.castShadow) draw.material.castLocalShadow=true;
-        if (screenPaint && part.gpu->materialName.starts_with("Paint") && draw.material.clearcoat>.48f &&
-            draw.material.clearcoatRoughness<.36f)
-            draw.material.probeReflectionsOnly=false;
-        if (panelMissing || starterBay) {
+        const bool importedPaint=name.starts_with("Paint atlas ") || name.starts_with("Paint panel ");
+        const bool painted=name.starts_with("Paint") && !importedPaint;
+        const bool atlas=activeGlbCar(car_) && (name=="Satin exterior" || importedPaint);
+        auto& surface=draw.material;
+        if (hero && (painted || atlas)) {
+            const float clean=1.f-rf::clamp(look.dirt)*(1.f-.43f*rf::clamp(look.wetness));
+            // A mixed imported atlas retains its ORM map and uses only a
+            // restrained top film. Leave intentionally matte paint alone.
+            const float polish=clean*(atlas?.31f:
+                rf::clamp((surface.clearcoat-.26f)*1.8f)*rf::clamp((.44f-surface.clearcoatRoughness)*5.f));
+            surface.clearcoat=rf::mix(surface.clearcoat,1.f,polish*(atlas?.92f:.34f));
+            surface.clearcoatRoughness=rf::mix(surface.clearcoatRoughness,
+                std::min(surface.clearcoatRoughness,.10f),polish*.63f);
+            surface.indirectSpecular=rf::mix(surface.indirectSpecular,1.f,polish*.74f);
+            surface.receiveShadow=true;
+        }
+        if (hero && name=="Window") {
+            surface.glassReflectance=std::min(.075f,surface.glassReflectance*1.24f);
+            surface.grazingOpacity=std::min(.32f,surface.grazingOpacity*1.18f);
+        }
+        const auto mode=Coating(paintMode(look.style.paint));
+        const bool glossy=mode!=Coating::Matte && mode!=Coating::Satin;
+        if (screenPaint && ((painted && glossy && surface.clearcoat>.48f && surface.clearcoatRoughness<.36f) ||
+            (hero && ((atlas && glossy) || name=="Chrome" || name=="Satin alloy"))))
+            surface.probeReflectionsOnly=false;
+        if (panelMissing || starterBay || (look.npc && !priority && distance>154.f)) {
             draw.material.castShadow=false;
             draw.material.castLocalShadow=false;
             draw.captureInReflections=false;
@@ -607,6 +661,14 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
     return lod;
 }
 
+bool VehicleArt::requestParked(float distance,unsigned detail) {
+    if (vehicleLod(distance,true,detail)!=0u || profile.deferred.empty()) return true;
+    bool ready=true;
+    for (const auto& part:lods_[0])
+        ready=renderer_.requestMesh(part.gpu->mesh,distance) && ready;
+    return ready;
+}
+
 void VehicleArt::preloadParked(float distance,unsigned detail) {
     if (vehicleLod(distance,true,detail)!=0u || profile.deferred.empty()) return;
     std::vector<gfx::MeshId> meshes;
@@ -620,7 +682,9 @@ void VehicleArt::park(float distance,const VehicleLook& look,float rideOffset,un
     const auto& car=carSpec(car_);
     for (unsigned i=0;i<wheels.size();++i)
         wheels[i].springLength=car.ride+rideOffset+wheelMountHeight-car.radius(i<2);
-    draw(rf::compose({0,car.ride+rideOffset,car.massCenter()}),look,wheels,distance,parkedObject,true,detail,view);
+    const auto pose=rf::compose({0,car.ride+rideOffset,car.massCenter()});
+    drawAuthoredLights(pose,{look.headlight>0.f,look.brake>0.f,look.reverse,look.indicators},0);
+    draw(pose,look,wheels,distance,parkedObject,true,detail,view);
 }
 
 void VehicleArt::fragment(const Mat4& pose,CrashPart panel,V3 pivot,std::span<const PanelScar> scars,Color paint,

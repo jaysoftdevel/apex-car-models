@@ -1,4 +1,5 @@
 #include "vehicle_internals.hpp"
+#include <jsd/rigid_upload.hpp>
 
 #include <algorithm>
 #include <limits>
@@ -280,12 +281,13 @@ void VehicleInternals::add(CrashPart panel,V3 normal,std::span<const gfx::Vertex
     for (const auto& vertex:mesh) bounds.include(vertex.p);
     part.bounds=bounds.box();
     part.openingNormal=normal;
-    part.mesh=renderer_.createMesh(mesh);
+    jsd::RigidUpload::run([&]{ part.mesh=renderer_.createMesh(mesh); });
 }
 
 void VehicleInternals::release() {
     for (const auto& part:parts_)
-        if (part.mesh.value) renderer_.destroyMesh(part.mesh);
+        if (part.mesh.value)
+            jsd::RigidUpload::run([&]{ renderer_.destroyMesh(part.mesh); },jsd::RigidUpload::Kind::Release);
 }
 
 VehicleInternals::~VehicleInternals() { release(); }

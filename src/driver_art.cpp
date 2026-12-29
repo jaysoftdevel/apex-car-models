@@ -1,6 +1,7 @@
 #include "driver_art.hpp"
 #include "career_head_art.hpp"
 #include "driver_meshes.hpp"
+#include "scene/cockpit_art.hpp"
 #include "geometry.hpp"
 
 #include <algorithm>
@@ -94,7 +95,7 @@ bool DriverAppearance::operator==(const DriverAppearance& other) const {
         same(jacket,other.jacket) && same(helmet,other.helmet);
 }
 
-DriverArt::DriverArt(gfx::Renderer& renderer) : renderer_(renderer) {
+DriverArt::DriverArt(gfx::Renderer& renderer) : renderer_(renderer),cockpit_(std::make_unique<CockpitArt>(renderer)) {
     limb_=renderer_.createMesh(gfx::makeSphere(8,5));
     neck_=renderer_.createMesh(gfx::makeSphere(12,8));
     torsoNear_=uploadOccupantMesh(renderer_,driver_mesh::torso(true));
@@ -139,6 +140,15 @@ void DriverArt::draw(const VehicleArt& car,const Mat4& pose,const VehicleLook& l
     constexpr std::array faceRange{3.8f,6.f,9.f,12.f};
     detail=std::min(detail,3u);
     const auto& cabin=car.driverFit();
+    if (view==DriverView::Cockpit && car.usesFittedCockpit()) {
+        // Keep the exterior driver and authored seat data untouched. The rim
+        // transform is shared with the existing hand and forearm animation.
+        auto local=cabin;
+        local.rim=scene_detail::fittedRim(local.eyes);
+        cockpit_->draw(car.model(),pose,local,look,carId);
+        drawSeat(local,pose,look,carId,time,0u,true,true,raceDriver,view,appearance);
+        return;
+    }
     const bool near=distance<nearRange[detail] || view==DriverView::Cockpit;
     drawSeat(cabin,pose,look,carId,time,0u,near,distance<faceRange[detail] || (near && view!=DriverView::Exterior),
         raceDriver,view,appearance);

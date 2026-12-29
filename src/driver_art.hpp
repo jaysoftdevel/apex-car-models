@@ -7,6 +7,7 @@
 namespace relay {
 enum class DriverView { Exterior, PlayerExterior, Cockpit };
 class CareerHeadArt;
+class CockpitArt;
 
 struct DriverAppearance {
     Color skin,hair,jacket,helmet;
@@ -38,5 +39,6 @@ private:
     std::optional<DriverAppearance> careerAppearance_;
     std::optional<unsigned> loadedCharacter_;
     std::unique_ptr<CareerHeadArt> careerHead_;
+    std::unique_ptr<CockpitArt> cockpit_;
 };
 }

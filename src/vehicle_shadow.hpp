@@ -15,9 +15,11 @@ inline constexpr std::string_view tyreNode="shadow/tyre";
 // Slice the exterior once, in asset space. Each slice stores the furthest
 // extent along each normal, so holes between panels and glass are sealed.
 // A small inset keeps the caster underneath the painted skin.
+template<unsigned sides=16,unsigned sections=29>
 inline jsd::MeshAsset shell(const jsd::SceneAsset& asset,float rear,float front) {
     using rf::V3;
-    constexpr unsigned sides=16,sections=29;
+    static_assert(sides%4==0);
+    constexpr unsigned left=sides/2,top=sides/4,bottom=3*top;
     constexpr float inset=.024f;
     const float start=rear+inset,step=(front-rear-2.f*inset)/float(sections-1);
     if (step<.01f) return {};
@@ -63,8 +65,8 @@ inline jsd::MeshAsset shell(const jsd::SceneAsset& asset,float rear,float front)
     jsd::MeshAsset mesh;
     for (unsigned k=0;k<sections;++k) {
         const auto& ring=support[k];
-        if (!std::isfinite(ring[0]) || ring[0]+ring[8]<.20f || ring[4]+ring[12]<.10f) continue;
-        const V3 center{(ring[0]-ring[8])*.5f,(ring[4]-ring[12])*.5f,start+step*float(k)};
+        if (!std::isfinite(ring[0]) || ring[0]+ring[left]<.20f || ring[top]+ring[bottom]<.10f) continue;
+        const V3 center{(ring[0]-ring[left])*.5f,(ring[top]-ring[bottom])*.5f,start+step*float(k)};
         const auto base=unsigned(mesh.vertices.size());
         for (auto ray:normals) {
             float radius=std::numeric_limits<float>::infinity();
@@ -88,8 +90,10 @@ inline jsd::MeshAsset shell(const jsd::SceneAsset& asset,float rear,float front)
 
 // Let the existing rigid asset own and release both meshes. They have no
 // textures and are resident independently of the streamed LOD0 parts.
-inline jsd::SceneAsset withCasters(jsd::SceneAsset asset,float rear,float front) {
-    auto body=shell(asset,rear,front);
+inline jsd::SceneAsset withCasters(jsd::SceneAsset asset,float rear,float front,bool detailed=false) {
+    // Refine the roofline without submitting the full GLB to every shadow map.
+    auto body=detailed?shell<24,45>(asset,rear,front):shell<>(asset,rear,front);
+    if (detailed && body.vertices.empty()) body=shell<>(asset,rear,front);
     if (!body.vertices.empty()) {
         const auto append=[&](std::string_view name,jsd::MeshAsset mesh) {
             auto& node=asset.nodes.emplace_back();
@@ -99,7 +103,7 @@ inline jsd::SceneAsset withCasters(jsd::SceneAsset asset,float rear,float front)
         };
         append(shellNode,std::move(body));
         jsd::MeshAsset wheel;
-        wheel.vertices=rf::gfx::makeCylinder(16);
+        wheel.vertices=rf::gfx::makeCylinder(detailed?32:16);
         for (auto& v:wheel.vertices) {
             v.p={v.p.y,-v.p.x,v.p.z};
             v.n={v.n.y,-v.n.x,v.n.z};

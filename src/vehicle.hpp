@@ -103,6 +103,7 @@ constexpr CarClass vehicleCalibrationFamily(CarClass model) {
     if (glbSlot(model)) return CarClass::QuarryRs;
     return trafficVariant(model)?CarClass::ClassicHatchback:model;
 }
+CarClass engineCalibration(CarClass);
 unsigned importedCarPrice(CarClass);
 std::string_view vehicleAssetStem(CarClass);
 

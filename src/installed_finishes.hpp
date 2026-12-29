@@ -1,12 +1,44 @@
 #pragma once
 
 #include "vehicle_materials.hpp"
+#include <charconv>
 
 namespace relay::vehicle_material {
 
+struct BodyPigment {
+    unsigned reference{};
+    bool imported{}, mixed{};
+};
+inline BodyPigment bodyPigment(std::string_view name) {
+    // The converter records the representative sqrt-linear RGB on the
+    // material, never on a wheel, lamp or protected component.
+    const bool mixed=name.starts_with("Paint atlas ");
+    if (!mixed && !name.starts_with("Paint panel ")) return {};
+    name.remove_prefix(std::string_view("Paint panel ").size());
+    if (name.size()!=6) return {};
+    unsigned key{};
+    const auto parsed=std::from_chars(name.data(),name.data()+name.size(),key,16);
+    if (parsed.ec!=std::errc{} || parsed.ptr!=name.data()+name.size()) return {};
+    return {key,true,mixed};
+}
+
+inline void setRefinish(rf::gfx::Material& material,BodyPigment pigment,const rf::gfx::Material& selected,
+                        unsigned code) {
+    const auto mode=Coating(paintMode(code));
+    const auto byte=[](float x) { return unsigned(rf::clamp(x)*255.f+.5f); };
+    const auto rgb=[&](float r,float g,float b) { return float((byte(r)<<16u)|(byte(g)<<8u)|byte(b)); };
+    const auto target=selected.albedo;
+    const unsigned effect=mode==Coating::Pearl?2u:mode==Coating::Shift?3u:1u;
+    const unsigned flags=effect|(pigment.mixed?4u:0u)|((!pigment.imported || paintBase(code)==0u)?8u:0u);
+    material.refinish={float(pigment.reference),
+        rgb(std::sqrt(rf::clamp(target.r)),std::sqrt(rf::clamp(target.g)),std::sqrt(rf::clamp(target.b))),
+        rgb(selected.roughness,selected.metallic,selected.clearcoat),
+        float((flags<<8u)|byte(selected.clearcoatRoughness))};
+}
+
 // Shared by the pre-device presentation and the normal vehicle renderer.
 inline void installedPaint(rf::gfx::Material& material,Color base,const BodyStyle& style,
-                           CrashPart panel,float wetness,float dirt) {
+                           CrashPart panel,float wetness,float dirt,BodyPigment pigment={}) {
     auto paint=base;
     auto response=paintResponse(style.paint,vehicle_material::factoryPaint(material));
     const auto kit=panel==CrashPart::Hood?style[BodyPart::Hood]:
@@ -22,7 +54,24 @@ inline void installedPaint(rf::gfx::Material& material,Color base,const BodyStyl
         response=finishes[kit-1u];
         if (panel==CrashPart::Hood && kit==3u) response={.20f,.43f,.57f,.24f};
     }
-    vehicle_material::paint(material,paint,response,wetness,dirt);
+    if (pigment.imported) {
+        material.wetness=rf::clamp(wetness);
+        material.dust=rf::clamp(dirt);
+        if (!style.paint) return; // Factory restores the exact authored maps.
+        auto selected=material;
+        vehicle_material::paint(selected,paint,response,wetness,dirt);
+        // Keep the original material as the substrate for windows, trim
+        // and decals sharing a single texture with the body.
+        setRefinish(material,pigment,selected,style.paint);
+        material.probeReflectionsOnly=true;
+    } else {
+        vehicle_material::paint(material,paint,response,wetness,dirt);
+        if (style.paint && !kit) {
+            // Dedicated panels already have the selected base tint.
+            // Retain their modulation and supply only the new optics.
+            setRefinish(material,{},material,style.paint);
+        }
+    }
 }
 
 inline void installedTint(rf::gfx::Material& material,const BodyStyle& style,bool rear) {
