@@ -12,44 +12,41 @@ float PanelScar::visualCrush() const {
     return smoothStep(.045f,.22f,rf::length(offset));
 }
 
-void Damage::addScar(PanelScar scar) {
-    const auto weight=[](const PanelScar& mark) { return rf::length(mark.offset)*3.4f+mark.abrasion*.48f; };
+unsigned Damage::addScar(PanelScar scar) {
+    // Spend the fixed GPU/save budget on the deepest impacts and the
+    // longest witnessed tracks. Never merge by radius across separate slides.
+    const auto weight=[](const PanelScar& mark) {
+        return mark.stroke()?(.08f+.32f*mark.abrasion)*(.35f+.65f*mark.radius):
+            3.9f*rf::length(mark.offset)+.14f*mark.abrasion;
+    };
     const float hitDepth=rf::length(scar.offset);
     unsigned weakest=0;
     for (unsigned i=0;i<scarCount;++i) {
         auto& mark=scars[i];
-        const auto d=mark.center-scar.center;
-        const float reach=.46f*std::max(mark.radius,scar.radius);
-        const float oldDepth=rf::length(mark.offset);
-        const bool twoScratches=std::max(oldDepth,hitDepth)<.025f;
-        const bool sameStroke=std::abs(rf::dot(mark.travel,scar.travel))>.72f;
-        if (rf::dot(d,d)<reach*reach && rf::dot(mark.offset,scar.offset)>.61f*oldDepth*hitDepth &&
-            (!twoScratches || sameStroke)) {
-            const float radius=std::max(mark.radius,scar.radius);
-            const float peak=std::max(oldDepth,hitDepth);
-            const float plasticLimit=radius*.46f;
-            const float compression=.70f*std::min(oldDepth,hitDepth)*rf::clamp(hitDepth/.11f);
-            const float depth=peak+compression*rf::clamp(1.f-peak/plasticLimit);
-            if (twoScratches) {
-                // Tile adjoining streaks across a scrape without deepening the sheet metal.
-                const float advance=std::abs(rf::dot(d,mark.travel));
-                mark.center=(mark.center+scar.center)*.5f;
-                mark.radius=std::min(1.2f,radius+advance*.45f);
-            } else if (hitDepth>oldDepth) {
-                mark.travel=scar.travel;
-                mark.center=scar.center;
-                mark.offset=scar.offset;
-            }
-            mark.offset=rf::normalized(mark.offset)*std::min(depth,std::max(peak,plasticLimit));
-            if (!twoScratches) mark.radius=radius;
-            mark.abrasion=1.f-(1.f-std::max(mark.abrasion,scar.abrasion))*
-                (1.f-.34f*std::min(mark.abrasion,scar.abrasion));
-            return;
-        }
         if (weight(mark)<weight(scars[weakest])) weakest=i;
+        if (mark.stroke() || scar.stroke()) continue;
+        const auto d=mark.center-scar.center;
+        const float reach=.36f*std::min(mark.radius,scar.radius);
+        const float oldDepth=rf::length(mark.offset);
+        if (rf::dot(d,d)>=reach*reach || rf::dot(mark.offset,scar.offset)<=.83f*oldDepth*hitDepth) continue;
+        // Repeat compression adds plastic work but is limited by the
+        // remaining crush space. A nearby fold cannot relocate the hit.
+        const float r=std::max(mark.radius,scar.radius);
+        const float peak=std::max(oldDepth,hitDepth);
+        const float extra=.63f*std::min(oldDepth,hitDepth)*rf::clamp(hitDepth/.09f);
+        const float depth=peak+extra*rf::clamp(1.f-peak/(r*.46f));
+        const float paint=std::max(mark.abrasion,scar.abrasion);
+        if (hitDepth>oldDepth) mark=scar;
+        mark.offset=rf::normalized(mark.offset)*std::min(depth,r*.47f);
+        mark.radius=r;
+        mark.abrasion=paint;
+        return i;
     }
-    if (scarCount<scars.size()) scars[scarCount++]=scar;
-    else if (weight(scar)>=weight(scars[weakest])) scars[weakest]=scar;
+    if (scarCount<scars.size()) weakest=scarCount++;
+    else if (weight(scar)<weight(scars[weakest]) &&
+             !(scar.stroke() && scars[weakest].stroke())) return ~0u;
+    scars[weakest]=scar;
+    return weakest;
 }
 
 V3 Damage::dentAt(V3 point,float reach) const {
@@ -57,6 +54,7 @@ V3 Damage::dentAt(V3 point,float reach) const {
     float best=0.f;
     for (unsigned i=0;i<scarCount;++i) {
         const auto& scar=scars[i];
+        if (scar.stroke()) continue;
         const V3 d=point-scar.center;
         const float span=reach+scar.radius*.66f;
         const float weight=rf::clamp(1.f-rf::dot(d,d)/(span*span));
@@ -115,36 +113,80 @@ constexpr std::array integratedPanels{
 };
 static_assert(integratedPanels.size()==builtinFactoryCount);
 
-PanelScar panelScar(const CarSpec& spec,const jsd::BodyState& state,V3 point,V3 normal,V3 sliding,float radius,
-                    float depth,float abrasion,std::optional<V3> localContact={}) {
-    const auto inverse=rf::inverse(rf::compose(state.position,state.rotation));
-    auto center=localContact.value_or(rf::transformPoint(inverse,point))+V3{0,0,spec.massCenter()};
-    const auto inward=rf::normalized(rf::transformVector(inverse,normal));
-    auto tangent=rf::transformVector(inverse,sliding);
-    tangent=tangent-inward*rf::dot(tangent,inward);
-    if (rf::dot(tangent,tangent)<.04f) {
-        const V3 axis=std::abs(inward.z)<.76f?V3{.11f,.20f,1.f}:V3{1.f,.25f,.13f};
-        tangent=axis-inward*rf::dot(axis,inward);
+V3 panelAxis(V3 normal,V3 velocity) {
+    const auto shear=velocity-normal*rf::dot(velocity,normal);
+    if (rf::dot(shear,shear)>.55f*.55f) return rf::normalized(shear)*-1.f;
+    // In a square impact the crease follows the cross-member. This axis
+    // drives structural buckling only. No slide is inferred from it.
+    const V3 grain=std::abs(normal.x)>.7f?V3{0,0,1}:V3{1,0,0};
+    return rf::normalized(grain-normal*rf::dot(grain,normal));
+}
+}
+
+void Vehicle::traceScrape(V3 point,V3 inward,V3 relative,float strength,
+                          std::optional<V3> localContact,uint32_t other,float dt) {
+    const auto inv=rf::inverse(rf::compose(previous.position,previous.rotation));
+    const auto n=rf::transformVector(inv,inward);
+    if (!(strength>0.f && dt>0.f && rf::dot(n,n)>.5f)) return endScrape();
+    const auto normal=rf::normalized(n);
+    const auto self=rf::transformVector(inv,relative);
+    // Material travels across this body in the opposite direction to
+    // its motion relative to the obstacle, including rotation at the hit.
+    const auto shear=normal*rf::dot(self,normal)-self;
+    const float speed=rf::length(shear);
+    if (!(speed>=.55f)) return endScrape();
+    const V3 dir=shear/speed;
+    const auto& car=spec();
+    const auto at=localContact.value_or(rf::transformPoint(inv,point))+V3{0,0,car.massCenter()};
+    if (std::abs(at.x)>car.width*.58f || std::abs(at.z)>car.length*.60f ||
+        at.y < -car.ride-.09f || at.y>car.height-car.ride+.09f) return endScrape();
+    const float cut=rf::clamp(.19f+.74f*strength+.07f*rf::clamp(speed/18.f));
+    constexpr float tip=PanelScar::tip;
+    auto& line=stroke_;
+    V3 start=at;
+    if (line.index<damage.scarCount && line.other==other &&
+        rf::dot(line.inward,normal)>.975f && rf::dot(line.axis,dir)>.94f) {
+        auto& mark=damage.scars[line.index];
+        const V3 step=at-line.last;
+        const float advance=rf::dot(step,line.axis);
+        const float limit=std::min(.23f,.012f+1.35f*speed*dt);
+        // Reject manifold jumps, backwards strokes and corner changes.
+        // A stationary rub on the panel never grows just from speed.
+        if (mark.stroke() && rf::distance(mark.center,(line.start+line.last)*.5f)<.002f &&
+            advance>=-.002f && rf::length(step)<=limit &&
+            rf::length(step-line.axis*advance)<.012f) {
+            const V3 path=at-line.start;
+            const float length=rf::dot(path,line.axis);
+            if (length>=-.002f && length<=.56f &&
+                rf::length(path-line.axis*length)<.014f) {
+                mark.center=(line.start+at)*.5f;
+                mark.radius=tip+.5f*std::max(0.f,length);
+                mark.abrasion=std::max(mark.abrasion,cut);
+                line.last=at;
+                return;
+            }
+            start=line.last;
+        }
     }
-    center=center-inward*.075f;
-    center.x=rf::clamp(center.x,-spec.width*.56f,spec.width*.56f);
-    center.y=rf::clamp(center.y,-spec.ride-.06f,spec.height-spec.ride+.06f);
-    center.z=rf::clamp(center.z,-spec.length*.51f,spec.length*.51f);
-    return {center,inward*depth,rf::normalized(tangent),radius,abrasion};
+    const float length=rf::clamp(rf::dot(at-start,dir),0.f,.23f);
+    const auto index=damage.addScar({(at+start)*.5f,normal*PanelScar::paintDepth,dir,tip+.5f*length,cut});
+    line={start,at,dir,normal,other,index};
 }
-}
+
 Impact Vehicle::scrape(V3 point,V3 inwardNormal,V3 tangent,float strength,std::optional<V3> localContact) {
-    strength=rf::clamp(strength);
-    const float span=.22f+.33f*strength+.15f*rf::clamp(rf::length(tangent)/24.f);
-    damage.addScar(panelScar(spec(),state,point,inwardNormal,tangent,span,.002f+.014f*strength*strength,
-        .42f+.50f*strength,localContact));
-    return {.point=point,.normal=inwardNormal,.scrape=strength,.tangent=tangent};
+    // One-shot contact for callers outside the continuous solver.
+    endScrape();
+    traceScrape(point,inwardNormal,tangent,strength,localContact,~0u,1.f/120.f);
+    endScrape();
+    return {.point=point,.normal=inwardNormal,.scrape=rf::clamp(strength),.tangent=tangent};
 }
 Impact Vehicle::collide(const jsd::BodyState& before,V3 point,V3 inwardNormal,float normalSpeed,V3 tangentialVelocity,
                         std::optional<V3> localContact) {
     const auto basis=rf::inverse(rf::compose(before.position,before.rotation));
     const V3 local=localContact.value_or(rf::transformPoint(basis,point));
-    const V3 localNormal=rf::transformVector(basis,inwardNormal);
+    const V3 localNormal=rf::normalized(rf::transformVector(basis,inwardNormal));
+    const V3 relative=rf::transformVector(basis,tangentialVelocity);
+    const V3 slip=relative-localNormal*rf::dot(relative,localNormal);
     const float severity=rf::clamp((normalSpeed-2.1f)/24.f,0.f,1.36f);
     const float loss=severity*severity*.53f;
     const auto& car=spec();
@@ -157,11 +199,20 @@ Impact Vehicle::collide(const jsd::BodyState& before,V3 point,V3 inwardNormal,fl
     const unsigned corner=(frontAxle?0u:2u)+unsigned(right);
     const float fromHub=std::abs(station-car.axlePosition(frontAxle));
     const float dentStrength=rf::clamp(severity*.92f);
-    const float sliding=std::min(1.f,rf::length(tangentialVelocity)*.042f);
+    const float sliding=std::min(1.f,rf::length(slip)*.042f);
     const float axial=std::abs(localNormal.z);
     const bool vertical=std::abs(localNormal.y)>.67f;
-    const auto scar=panelScar(car,before,point,inwardNormal,tangentialVelocity,.29f+.64f*dentStrength,
-        .016f+.245f*dentStrength*dentStrength,rf::clamp(.13f+.73f*dentStrength+.25f*sliding),local);
+    // normalSpeed is the energy-equivalent compression speed for THIS
+    // body after impulse and mass sharing. Model plastic work per unit
+    // mass above the yield threshold, with progressive stiffening.
+    const float work=severity*severity;
+    const float compliance=vertical?.925f:rf::mix(.94f,rear?.97f:1.f,axial);
+    const float depth=compliance*(.003f+.347f*work/(1.f+.53f*work));
+    const float radius=.17f+.58f*std::sqrt(depth/.31f)+.05f*axial;
+    // Pressure can dull the finish at a dent, but only traceScrape
+    // adds a directional cut. Anchor both to pre-solve body space.
+    const PanelScar scar{{local.x,local.y,station},localNormal*depth,panelAxis(localNormal,slip),
+                         radius,rf::clamp(dentStrength*.76f)};
     const float fatigue=std::max(0.f,rf::dot(damage.dentAt(scar.center,.13f),localNormal)-.024f);
     const float failure=severity+std::min(.34f,fatigue*2.7f)*rf::clamp(severity*4.f);
     damage.body=rf::clamp(damage.body+loss*.87f);
@@ -213,7 +264,7 @@ Impact Vehicle::collide(const jsd::BodyState& before,V3 point,V3 inwardNormal,fl
         breakPart(CrashPart::Windshield);
     if (localNormal.y<-.55f && severity>.83f)
         breakPart(local.z>0.f?CrashPart::Windshield:CrashPart::RearWindow);
-    if (severity>.045f) {
+    if (severity>0.f) {
         damage.addScar(scar);
         // The metal folds up just beyond the crushed area of a strong oblique hit.
         const bool oblique=dentStrength>.39f && sliding>.14f;
@@ -226,9 +277,9 @@ Impact Vehicle::collide(const jsd::BodyState& before,V3 point,V3 inwardNormal,fl
             fold.center.y=rf::clamp(fold.center.y,-car.ride-.06f,car.height-car.ride+.06f);
             fold.center.z=rf::clamp(fold.center.z,-car.length*.51f,car.length*.51f);
             if (rf::distance(scar.center,fold.center)>.15f) {
-                fold.offset=scar.offset*(-.27f);
+                fold.offset=scar.offset*(-(.11f+.085f*sliding));
                 fold.radius=scar.radius*.47f;
-                fold.abrasion*=.52f;
+                fold.abrasion=0.f;
                 damage.addScar(fold);
             }
         }

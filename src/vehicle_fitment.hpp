@@ -34,12 +34,15 @@ public:
     float side(float sign,float y,float z,float fallback) const;
     float end(float sign,float x,float y,float fallback) const;
     float mirror(float sign,float x,float y,float fallback) const;
+    // Signed correction along one asset axis. Returns NaN across a cutout.
+    enum class ContactFace { Side, End, Roof };
+    float contactGap(ContactFace face,float sign,V3 point) const;
 
 private:
     struct Surface {
         Surface(float lowU,float highU,unsigned countU,float lowV,float highV,unsigned countV);
         void triangle(V3 a,V3 b,V3 c,float minimumDepth);
-        float sample(float u,float v,float fallback) const;
+        float sample(float u,float v,float fallback,bool contact=false) const;
 
         float u0,v0,du,dv;
         unsigned columns,rows;

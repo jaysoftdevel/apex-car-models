@@ -267,6 +267,11 @@ constexpr uint32_t wheelCrashParts=allCrashParts&~(crashPart(CrashPart::LeftFron
 struct PanelScar {
     V3 center{}, offset{}, travel{};
     float radius{}, abrasion{};
+    // A paint groove records the actual contact span. Its sub-millimetre
+    // offset retains the inward normal in the existing save layout.
+    static constexpr float paintDepth=.00025f;
+    static constexpr float tip=.020f;
+    bool stroke() const { return abrasion>0.f && rf::dot(offset,offset)<=1.e-6f; }
     // Folding strength for the rendered mesh, derived from the saved dent depth.
     float visualCrush() const;
 };
@@ -288,7 +293,7 @@ struct Damage {
         return detached | (hoodLost?crashPart(CrashPart::Hood):0u) | (wingLost?crashPart(CrashPart::Wing):0u);
     }
     bool missing(CrashPart panel) const { return (missingParts() & crashPart(panel))!=0; }
-    void addScar(PanelScar scar);
+    unsigned addScar(PanelScar scar);
     // Strongest retained deformation around a mounting point in model coordinates.
     V3 dentAt(V3 point,float reach) const;
 };
@@ -333,6 +338,10 @@ public:
     Impact collide(const jsd::BodyState& before,V3 point,V3 inwardNormal,float normalSpeed,V3 tangentialVelocity={},
         std::optional<V3> localContact={});
     Impact scrape(V3 point,V3 inwardNormal,V3 tangent,float strength,std::optional<V3> localContact={});
+    // Called at the physics cadence, independently of scrape sound and sparks.
+    void traceScrape(V3 point,V3 inward,V3 relative,float strength,std::optional<V3> localContact,
+                     uint32_t other,float dt);
+    void endScrape() { stroke_={}; }
     void finishTick(jsd::PhysicsWorld& world) { previous = state; state = world.state(body); }
     void setAutomatic(bool);
     void applyTune(Tune);
@@ -388,6 +397,12 @@ private:
     bool spoilerRaised_{};
     bool parkingHold_{};
     bool chassisOnGround_{};
+    // Transient only. A gap in contact or a teleport closes the stroke.
+    struct ActiveStroke {
+        V3 start{},last{},axis{},inward{};
+        uint32_t other{};
+        unsigned index=~0u;
+    } stroke_;
     struct StraightCourse {
         V3 right{};
         float offset{},unloadedSeconds{};

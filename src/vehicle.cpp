@@ -69,6 +69,7 @@ void Vehicle::place(jsd::PhysicsWorld& world,V3 ground,V3 forward) {
     spoilerRaised_=false;
     parkingHold_=false;
     chassisOnGround_=false;
+    endScrape();
     course_={};
     groundStrike=groundScrape={};
     gear=1;
@@ -81,6 +82,7 @@ void Vehicle::restoreMotion(jsd::PhysicsWorld& world,const jsd::BodyState& saved
     world.angularVelocity(body,saved.angularVelocity);
     previous=state=world.state(body);
     chassisOnGround_=false;
+    endScrape();
     course_={};
     groundStrike=groundScrape={};
     speed=rf::length(state.velocity);

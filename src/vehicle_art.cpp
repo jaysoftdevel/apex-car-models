@@ -1,4 +1,5 @@
 #include "vehicle_art.hpp"
+#include "vehicle/contact_skin.hpp"
 #include "installed_finishes.hpp"
 #include "vehicle_shadow.hpp"
 #include "scene/registration.hpp"
@@ -90,18 +91,48 @@ unsigned vehicleLod(float distance,bool priority,unsigned detail) {
 
 using SurfaceMarks=std::array<gfx::SurfaceMark,std::tuple_size_v<decltype(Damage::scars)>>;
 
-std::span<const gfx::SurfaceMark> visualMarks(std::span<const PanelScar> scars,SurfaceMarks& storage) {
-    for (std::size_t i=0;i<scars.size();++i) {
-        const auto& scar=scars[i];
-        const float radius=std::min(scar.radius,5.f);
-        const float crush=scar.visualCrush();
-        // Amplify visible buckling without feeding its larger displacement
-        // back into physical wear, save data or the paint scuff radius.
+std::span<const gfx::SurfaceMark> visualMarks(std::span<const PanelScar> scars,SurfaceMarks& storage,
+                                               const VehicleFitment& fit,const CarSpec& car) {
+    unsigned used=0;
+    for (const auto& scar:scars) {
         const float depth=rf::length(scar.offset);
-        const float gain=std::min(1.f+.35f*crush,radius*.4799f/std::max(depth,1e-6f));
-        storage[i]={scar.center,scar.offset*gain,scar.travel,radius,scar.abrasion,crush};
+        if (depth<=1.e-6f) continue;
+        V3 center=scar.center,travel=scar.travel;
+        auto normal=scar.offset/depth;
+        float radius=std::min(scar.radius,5.f);
+        float abrasion=scar.abrasion;
+        // Anchor on the original high-detail skin. Every LOD, shadow,
+        // lamp and detached part then uses the same undeformed coordinates.
+        if (abrasion>0.f) {
+            const auto surface=vehicle_detail::contactSkin(fit,car,center,normal);
+            if (scar.stroke()) {
+                if (!surface) continue;
+                // Follow the slope of a curved panel without inventing
+                // connections through a hole or across a recessed grille.
+                const float extent=radius-PanelScar::tip;
+                if (extent>.018f) {
+                    const auto from=vehicle_detail::contactSkin(fit,car,center-travel*extent,normal);
+                    const auto to=vehicle_detail::contactSkin(fit,car,center+travel*extent,normal);
+                    if (from && to && rf::distance((*from+*to)*.5f,*surface)<.043f) {
+                        auto direction=*to-*from;
+                        const float span=rf::length(direction);
+                        if (span>extent && span<2.6f*extent) {
+                            travel=direction/span;
+                            normal=rf::normalized(normal-travel*rf::dot(normal,travel));
+                            radius=.5f*span+PanelScar::tip;
+                        }
+                    }
+                }
+            } else if (!surface) abrasion=0.f;
+            if (surface) center=*surface;
+        }
+        // Keep the solver's plastic displacement. Limit overlap so the
+        // crease cannot invert the panel at the point of deepest crush.
+        const float crush=scar.visualCrush();
+        const float displacement=std::min(depth,radius*.435f);
+        storage[used++]={center,normal*displacement,travel,radius,abrasion,crush};
     }
-    return std::span(storage).first(scars.size());
+    return std::span(storage).first(used);
 }
 
 bool brittleSurface(const gfx::Material& material,std::string_view name) {
@@ -389,7 +420,8 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         material.emissive={intensity,intensity*.044f,intensity*.018f,1};
     } else if (name=="Indicator lens") {
         const unsigned side=part.panel==CrashPart::RightHeadlight || part.panel==CrashPart::RightTaillight?1u:0u;
-        const float intensity=(look.indicators&(1u<<side))?5.3f*lampOutput:0.f;
+        const float gain=look.npc?8.2f*look.indicatorVisibility:5.3f;
+        const float intensity=(look.indicators&(1u<<side))?gain*lampOutput:0.f;
         material.emissive={intensity,intensity*.31f,intensity*.018f,1.f};
         material.temporalReactive=true;
         material.doubleSided=true;
@@ -533,11 +565,22 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
     }
     std::optional<SurfaceMarks> storage;
     const auto marks=look.damage && look.damage->scarCount?
-        visualMarks(std::span(look.damage->scars).first(look.damage->scarCount),storage.emplace()):
+        visualMarks(std::span(look.damage->scars).first(look.damage->scarCount),storage.emplace(),fitment_,car):
         std::span<const gfx::SurfaceMark>{};
     std::vector<gfx::SurfaceDamageId> marksBySpace(marks.empty()?0u:chassisToPart_.size());
     const auto chassisMarks=damageMarks(marks,0u);
     if (!marks.empty()) marksBySpace[0]=chassisMarks;
+
+    // A crushed shell carries the interior with it. Paint transfer
+    // remains on the exterior, even directly against a trim panel.
+    SurfaceMarks structure;
+    unsigned dents=0;
+    for (auto mark:marks) if (rf::dot(mark.offset,mark.offset)>1.e-6f) {
+        mark.abrasion=0.f;
+        structure[dents++]=mark;
+    }
+    const auto interior=std::span(structure).first(dents);
+    std::vector<gfx::SurfaceDamageId> interiorSpaces(dents?chassisToPart_.size():0u);
 
     std::array<Mat4,4> hubs{},rotating{};
     std::array<bool,4> exposedHubs{};
@@ -685,11 +728,15 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
             const float amount=group=="speedometer"?look.speed/profile.speedometerTop:look.rpm/8000.f;
             draw.modelMatrix=*draw.modelMatrix*turn({0,0,1},rf::pi*(-.25f+1.5f*rf::clamp(amount)));
         }
-        const auto partDamage=partMarks(part,marks,marksBySpace);
+        const bool exterior=group=="body" || group=="window_roof" || part.panel!=CrashPart::Count;
+        const auto partDamage=exterior?partMarks(part,marks,marksBySpace):partMarks(part,interior,interiorSpaces);
         draw.surfaceDamage={partDamage,partDamage.value!=0u && brittleSurface(draw.material,part.gpu->materialName)};
         renderer_.submitGrouped(draw,part.inspectionMesh);
     }
-    if (missing && view && look.drawInCamera) internals_.draw(chassis,*view,missing,objectId+internalIdBase_,chassisMarks);
+    if (missing && view && look.drawInCamera) {
+        if (dents && !interiorSpaces[0].value) interiorSpaces[0]=damageMarks(interior,0u);
+        internals_.draw(chassis,*view,missing,objectId+internalIdBase_,dents?interiorSpaces[0]:gfx::SurfaceDamageId{});
+    }
     return lod;
 }
 
@@ -725,7 +772,7 @@ void VehicleArt::fragment(const Mat4& pose,CrashPart panel,V3 pivot,std::span<co
     const bool wheel=(crashPart(panel)&wheelCrashParts)!=0;
     if (wheel) scars={};
     SurfaceMarks storage;
-    const auto marks=visualMarks(scars,storage);
+    const auto marks=visualMarks(scars,storage,fitment_,carSpec(car_));
     std::vector<gfx::SurfaceDamageId> marksBySpace(marks.empty()?0u:chassisToPart_.size());
     const auto chassisMarks=damageMarks(marks,0u);
     if (!marks.empty()) marksBySpace[0]=chassisMarks;
@@ -747,7 +794,7 @@ void VehicleArt::fragment(const Mat4& pose,CrashPart panel,V3 pivot,std::span<co
 V3 VehicleArt::deformedPoint(const Damage& damage,V3 point) const {
     if (!damage.scarCount) return point;
     SurfaceMarks storage;
-    const auto marks=visualMarks(std::span(damage.scars).first(damage.scarCount),storage);
+    const auto marks=visualMarks(std::span(damage.scars).first(damage.scarCount),storage,fitment_,carSpec(car_));
     const V3 origin{0,0,carSpec(car_).massCenter()};
     return gfx::deformSurfacePoint(point+origin,marks)-origin;
 }
