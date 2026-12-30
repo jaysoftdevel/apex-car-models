@@ -40,7 +40,10 @@ inline void finishRegistration(jsd::SceneAsset& asset,unsigned serial) {
         const auto& base=asset.materials.at(mesh.material);
         // The general "Plate" enamel is also used in gauge faces, washer
         // bottles and trim. Never change those shared materials in place.
-        if (!(base.name=="Registration plate" && node.name.ends_with("/bumper_rear")) &&
+        // A tagged GLB face is cooked into the same node as its bumper.
+        // Re-use the mounted geometry so no second quad floats over it.
+        if (!(base.name=="Registration plate" &&
+              (node.name.ends_with("/bumper_rear") || node.name.ends_with("/body"))) &&
             !(base.name=="Plate" && node.name.ends_with("/rear_deck"))) continue;
         auto lo=mesh.vertices.front().p,hi=lo;
         for (const auto& vertex:mesh.vertices) {

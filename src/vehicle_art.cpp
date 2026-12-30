@@ -122,12 +122,13 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
       windshieldCorners_(scene_detail::frontGlassCorners(asset,carSpec(car).massCenter())),
       rig_(asset),
       lamps_(readVehicleLamps(asset,carSpec(car).massCenter())),
-      brakes_(readBrakeLenses(asset,carSpec(car).massCenter())),
+      brakes_(readBrakeLenses(asset,carSpec(car).massCenter(),rig_)),
       internals_(renderer,carSpec(car),asset),
       model_(renderer,vehicle_shadow::withCasters(std::move(asset),fitment_.body().min.z,fitment_.body().max.z,playableCar(car)),
              profile.deferred,jsd::RigidTextureStorage::Compressed) {
     std::unordered_map<std::string,uint32_t> ids;
     std::unordered_map<std::string,std::array<unsigned,vehicleMeshLods>> occurrences;
+    std::unordered_map<std::string,gfx::MeshId> paintSurfaces;
     std::array<std::array<bool,5>,vehicleMeshLods> core{};
     std::array<bool,vehicleMeshLods> cabins{};
     std::array<std::array<bool,4>,vehicleMeshLods> lampLiners{};
@@ -149,9 +150,17 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
             // Upload chunks of one primitive always move as a unit. They
             // must not consume extra IDs from the 256-slot vehicle range.
             const auto& parts=lods_[level];
-            part.id=parts.at(parts.size()-2u).id;
+            const auto& previous=parts.at(parts.size()-2u);
+            part.id=previous.id;
+            part.inspectionMesh=previous.inspectionMesh;
         } else {
             auto key=std::string(group)+"/"+source.materialName;
+            part.inspectionMesh=source.mesh;
+            // The cooker splits a continuous finish into 300k-triangle
+            // primitives, then the uploader splits these again by byte size.
+            // Keep one diagnostic tint per paint finish and panel across LODs.
+            if (source.materialName.starts_with("Paint panel ") || source.materialName.starts_with("Paint atlas "))
+                part.inspectionMesh=paintSurfaces.try_emplace(key,source.mesh).first->second;
             const auto ordinal=occurrences[key][level]++;
             key+="/"+std::to_string(ordinal);
             part.id=ids.try_emplace(key,static_cast<uint32_t>(ids.size())).first->second;
@@ -280,7 +289,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         material.dust=rf::clamp(look.dirt);
     } else if (name.starts_with("Paint")) {
         const auto pigment=vehicle_material::bodyPigment(name);
-        vehicle_material::installedPaint(material,look.paint,look.style,part.panel,look.wetness,look.dirt,pigment);
+        vehicle_material::installedPaint(material,look.paint,look.style,part.panel,look.wetness,look.dirt,pigment,!look.npc);
         if (look.npc) vehicle_material::npcLacquer(material);
     } else if (name=="Satin alloy" || name=="Chrome") {
         const bool brushed=name=="Satin alloy";
@@ -489,6 +498,11 @@ void VehicleArt::drawAuthoredLights(const Mat4& pose,VehicleLampState state,uint
 
 unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std::span<const Wheel> wheels,float distance,
                       uint64_t objectId,bool priority,unsigned detail,const VehicleStructureView* view) {
+    const bool distantNpc=requestedLook.npc && !priority && distance>154.f;
+    // At this range the normal draw drops both shadow and reflection
+    // contributions. A hidden vehicle needs only its LOD for lamp spill.
+    if (distantNpc && !requestedLook.drawInCamera && !requestedLook.stableShadow)
+        return vehicleLod(distance,priority,detail);
     const auto& car=carSpec(car_);
     // Give nearby rivals and traffic the same reflective finish as the player's
     // car. Fall back to the local probes when a car is small in the frame.
@@ -498,6 +512,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
     const int textureEdge=priority || distance<24.f?4096:distance<70.f?512:256;
     if (requestedLook.drawInCamera) model_.requestTextures(textureEdge,distance*(priority?.30f:1.f));
     auto look=requestedLook;
+    look.style.paint=vehiclePaint(look.style.paint,look.npc);
     look.paint=paintColor(look.style.paint,look.paint);
     const auto chassis=pose*rf::compose({0,0,-car.massCenter()});
     unsigned lod=vehicleLod(distance,priority,detail);
@@ -633,28 +648,16 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         const bool painted=name.starts_with("Paint") && !importedPaint;
         const bool atlas=activeGlbCar(car_) && (name=="Satin exterior" || importedPaint);
         auto& surface=draw.material;
-        if (hero && (painted || atlas)) {
-            const float clean=1.f-rf::clamp(look.dirt)*(1.f-.43f*rf::clamp(look.wetness));
-            // A mixed imported atlas retains its ORM map and uses only a
-            // restrained top film. Leave intentionally matte paint alone.
-            const float polish=clean*(atlas?.31f:
-                rf::clamp((surface.clearcoat-.26f)*1.8f)*rf::clamp((.44f-surface.clearcoatRoughness)*5.f));
-            surface.clearcoat=rf::mix(surface.clearcoat,1.f,polish*(atlas?.92f:.34f));
-            surface.clearcoatRoughness=rf::mix(surface.clearcoatRoughness,
-                std::min(surface.clearcoatRoughness,.10f),polish*.63f);
-            surface.indirectSpecular=rf::mix(surface.indirectSpecular,1.f,polish*.74f);
-            surface.receiveShadow=true;
-        }
+        if (hero && (painted || atlas)) surface.receiveShadow=true;
         if (hero && name=="Window") {
             surface.glassReflectance=std::min(.075f,surface.glassReflectance*1.24f);
             surface.grazingOpacity=std::min(.32f,surface.grazingOpacity*1.18f);
         }
-        const auto mode=Coating(paintMode(look.style.paint));
-        const bool glossy=mode!=Coating::Matte && mode!=Coating::Satin;
+        const bool glossy=glossyPaint(look.style.paint);
         if (screenPaint && ((painted && glossy && surface.clearcoat>.48f && surface.clearcoatRoughness<.36f) ||
             (hero && ((atlas && glossy) || name=="Chrome" || name=="Satin alloy"))))
             surface.probeReflectionsOnly=false;
-        if (panelMissing || starterBay || (look.npc && !priority && distance>154.f)) {
+        if (panelMissing || starterBay || distantNpc) {
             draw.material.castShadow=false;
             draw.material.castLocalShadow=false;
             draw.captureInReflections=false;
@@ -684,7 +687,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         }
         const auto partDamage=partMarks(part,marks,marksBySpace);
         draw.surfaceDamage={partDamage,partDamage.value!=0u && brittleSurface(draw.material,part.gpu->materialName)};
-        renderer_.submit(draw);
+        renderer_.submitGrouped(draw,part.inspectionMesh);
     }
     if (missing && view && look.drawInCamera) internals_.draw(chassis,*view,missing,objectId+internalIdBase_,chassisMarks);
     return lod;
@@ -737,7 +740,7 @@ void VehicleArt::fragment(const Mat4& pose,CrashPart panel,V3 pivot,std::span<co
         draw.captureInProbes=false;
         const auto partDamage=partMarks(part,marks,marksBySpace);
         draw.surfaceDamage={partDamage,partDamage.value!=0u && brittleSurface(draw.material,part.gpu->materialName)};
-        renderer_.submit(draw);
+        renderer_.submitGrouped(draw,part.inspectionMesh);
     }
 }
 

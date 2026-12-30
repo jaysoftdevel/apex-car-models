@@ -29,16 +29,27 @@ inline void setRefinish(rf::gfx::Material& material,BodyPigment pigment,const rf
     const auto rgb=[&](float r,float g,float b) { return float((byte(r)<<16u)|(byte(g)<<8u)|byte(b)); };
     const auto target=selected.albedo;
     const unsigned effect=mode==Coating::Pearl?2u:mode==Coating::Shift?3u:1u;
-    const unsigned flags=effect|(pigment.mixed?4u:0u)|((!pigment.imported || paintBase(code)==0u)?8u:0u);
+    const unsigned flags=effect|(pigment.mixed?4u:0u)|((!pigment.imported || paintBase(code)==factorySwatch)?8u:0u);
     material.refinish={float(pigment.reference),
         rgb(std::sqrt(rf::clamp(target.r)),std::sqrt(rf::clamp(target.g)),std::sqrt(rf::clamp(target.b))),
         rgb(selected.roughness,selected.metallic,selected.clearcoat),
         float((flags<<8u)|byte(selected.clearcoatRoughness))};
 }
 
+// Polish the selected paint before packing it. On a shared GLB atlas the
+// shader replaces both roughness values inside the paint mask. Changing the
+// source material afterwards would polish only the surrounding trim.
+inline void playerLacquer(rf::gfx::Material& material,float wetness,float dirt) {
+    const float clean=1.f-rf::clamp(dirt)*(1.f-.43f*rf::clamp(wetness));
+    material.roughness=std::max(.14f,material.roughness*(1.f-.21f*clean));
+    material.clearcoat=rf::mix(material.clearcoat,1.f,.72f*clean);
+    material.clearcoatRoughness=std::max(.078f,material.clearcoatRoughness*(1.f-.25f*clean));
+    material.indirectSpecular=rf::mix(material.indirectSpecular,1.f,.95f*clean);
+}
+
 // Shared by the pre-device presentation and the normal vehicle renderer.
 inline void installedPaint(rf::gfx::Material& material,Color base,const BodyStyle& style,
-                           CrashPart panel,float wetness,float dirt,BodyPigment pigment={}) {
+                           CrashPart panel,float wetness,float dirt,BodyPigment pigment={},bool player=true) {
     auto paint=base;
     auto response=paintResponse(style.paint,vehicle_material::factoryPaint(material));
     const auto kit=panel==CrashPart::Hood?style[BodyPart::Hood]:
@@ -54,19 +65,25 @@ inline void installedPaint(rf::gfx::Material& material,Color base,const BodyStyl
         response=finishes[kit-1u];
         if (panel==CrashPart::Hood && kit==3u) response={.20f,.43f,.57f,.24f};
     }
+    const bool factory=style.paint==factoryPaintCode;
+    const auto apply=[&](rf::gfx::Material& target) {
+        vehicle_material::paint(target,paint,response,wetness,dirt);
+        if (player && !factory && !kit && glossyPaint(style.paint))
+            playerLacquer(target,wetness,dirt);
+    };
     if (pigment.imported) {
         material.wetness=rf::clamp(wetness);
         material.dust=rf::clamp(dirt);
-        if (!style.paint) return; // Factory restores the exact authored maps.
+        if (factory) return; // Factory restores the exact authored maps.
         auto selected=material;
-        vehicle_material::paint(selected,paint,response,wetness,dirt);
+        apply(selected);
         // Keep the original material as the substrate for windows, trim
         // and decals sharing a single texture with the body.
         setRefinish(material,pigment,selected,style.paint);
         material.probeReflectionsOnly=true;
     } else {
-        vehicle_material::paint(material,paint,response,wetness,dirt);
-        if (style.paint && !kit) {
+        apply(material);
+        if (!factory && !kit) {
             // Dedicated panels already have the selected base tint.
             // Retain their modulation and supply only the new optics.
             setRefinish(material,{},material,style.paint);

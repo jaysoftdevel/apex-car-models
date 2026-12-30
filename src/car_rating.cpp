@@ -47,7 +47,8 @@ unsigned stockScore(const CarSpec& spec) {
 }
 
 unsigned cosmeticScore(const BodyStyle& style) {
-    unsigned score=paintBase(style.paint);
+    const auto color=paintBase(style.paint);
+    unsigned score=color==factorySwatch?0u:color;
     for (unsigned index=0;index<bodyPartCount;++index) {
         score+=std::min(unsigned(style.options[index]),bodyOptionCount-1u);
         if (bodyPartCoatable(BodyPart(index)))

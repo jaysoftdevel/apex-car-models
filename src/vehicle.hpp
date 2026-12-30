@@ -3,6 +3,7 @@
 #include "track.hpp"
 #include <jsd/physics.hpp>
 #include <apex_glb_catalog.hpp>
+#include <algorithm>
 #include <iosfwd>
 #include <optional>
 
@@ -277,6 +278,12 @@ struct Damage {
     uint32_t detached{};
     std::array<PanelScar,8> scars{};
     uint8_t scarCount{};
+    // The driving HUD reports structural and powertrain health. Keep the
+    // broader condition() for servicing and tyre wear for its own gauge.
+    float bodyEngineIntegrity() const {
+        if (body>=.995f || engine>=.98f) return 0.f;
+        return rf::clamp(1.f-std::max(body,engine));
+    }
     uint32_t missingParts() const {
         return detached | (hoodLost?crashPart(CrashPart::Hood):0u) | (wingLost?crashPart(CrashPart::Wing):0u);
     }

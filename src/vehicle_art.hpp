@@ -71,6 +71,7 @@ public:
 private:
     struct Part {
         const jsd::RigidModelPart* gpu{};
+        gfx::MeshId inspectionMesh{};
         CrashPart panel=CrashPart::Count;
         int corner=-1;
         bool rotates{};

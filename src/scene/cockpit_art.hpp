@@ -2,7 +2,7 @@
 
 #include "fitted_cockpit.hpp"
 #include "geometry.hpp"
-#include "paint_finishes.hpp"
+#include "installed_finishes.hpp"
 #include "vehicle_art.hpp"
 
 namespace relay {
@@ -173,14 +173,10 @@ public:
         submit(Trim,atEye*rf::compose({-eye.x,0,0},{},{span,1,1}),trim);
         if (!look.damage || !look.damage->missing(CrashPart::Hood)) {
             auto paint=trim;
-            paint.albedo=paintColor(look.style.paint,look.paint);
-            const auto response=paintResponse(look.style.paint,{.22f,.29f,.86f,.18f});
-            paint.metallic=response.metallic;
-            paint.roughness=response.roughness;
-            paint.clearcoat=response.coat;
-            paint.clearcoatRoughness=response.coatRoughness;
-            paint.wetness=look.wetness;
-            paint.detail={};
+            vehicle_material::installedPaint(paint,paintColor(look.style.paint,look.paint),look.style,
+                CrashPart::Hood,look.wetness,look.dirt);
+            paint.probeReflectionsOnly=!glossyPaint(look.style.paint) ||
+                renderer_.settings().effective.reflections<gfx::Quality::Medium;
             const float start=scene_detail::lower.z-.02f;
             const float length=std::max(.18f,.48f*spec.length-spec.massCenter()-eye.z-start);
             submit(Bonnet,atEye*rf::compose({-eye.x,-.336f,start},{},{span,length,length}),paint);

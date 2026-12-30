@@ -421,7 +421,7 @@ void Vehicle::underbody(jsd::PhysicsWorld& world,const TerrainSurface& track,con
         for (float z : {-.44f,.44f}) {
             V3 local{x*s.width,underside,z*s.length-s.massCenter()};
             const V3 point=rf::transformPoint(basis,local);
-            const float penetration=track.elevation(point.x,point.z)-point.y;
+            const float penetration=track.elevationAt(point)-point.y;
             if (penetration<0)
                 continue;
             const V3 normal=track.ground(point.x,point.z,true).normal;

@@ -96,9 +96,14 @@ struct BrakeGeometry {
     std::array<BrakeLens,2> side{},front{};
     BrakeLens stop{};
     bool onBumper{};
+    // Authored brake-only emission for the two banks and centre stop.
+    std::array<rf::Color,3> brakeTint{};
 };
 using BrakeLenses=std::array<BrakeGeometry,vehicleMeshLods>;
-BrakeLenses readBrakeLenses(const jsd::SceneAsset&,float massCenter);
+BrakeLenses readBrakeLenses(const jsd::SceneAsset&,float massCenter,const VehicleLightRig&);
+inline BrakeLenses readBrakeLenses(const jsd::SceneAsset& asset,float massCenter) {
+    return readBrakeLenses(asset,massCenter,VehicleLightRig(asset));
+}
 
 // Origin and light-source dimensions come from locators baked into the same
 // chassis coordinates as the moulded covers and emissive elements.

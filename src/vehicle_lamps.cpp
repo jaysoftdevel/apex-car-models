@@ -335,8 +335,19 @@ BrakeLens sampleLens(const std::vector<V3>& triangles,bool front=false) {
 }
 } // namespace
 
-BrakeLenses readBrakeLenses(const jsd::SceneAsset& asset,float massCenter) {
+BrakeLenses readBrakeLenses(const jsd::SceneAsset& asset,float massCenter,const VehicleLightRig& rig) {
     BrakeLenses result{};
+    // Match the material circuit. On segmented rigs the outer running
+    // guide stays dim while only the inset stop cells flare under braking.
+    const bool separate=rig.separateStopCells();
+    if (rig.authored()) {
+        std::array<rf::Color,3> tint;
+        for (unsigned bank=0;bank<tint.size();++bank) {
+            const auto circuit=bank==2u?LensCircuit::HighStop:separate?LensCircuit::Brake:LensCircuit::Tail;
+            tint[bank]=rig.lens(VehicleLampKind::Tail,bank,{false,true},circuit);
+        }
+        for (auto& level:result) level.brakeTint=tint;
+    }
     const auto transforms=jsd::sampleAnimation(asset,-1,0.f);
     std::array<std::array<std::vector<V3>,5>,vehicleMeshLods> triangles;
     for (std::size_t i=0;i<asset.nodes.size();++i) {
@@ -354,7 +365,8 @@ BrakeLenses readBrakeLenses(const jsd::SceneAsset& asset,float massCenter) {
                 (panel=="rear_deck" || panel=="bumper_rear");
             const bool head=(material=="Daytime ring" || material=="Head projector") &&
                 (panel=="headlamp_neg" || panel=="headlamp_pos");
-            const bool tail=material=="Tail lens" && (panel=="taillamp_neg" || panel=="taillamp_pos");
+            const bool tail=material==(separate?"Stop lens":"Tail lens") &&
+                (panel=="taillamp_neg" || panel=="taillamp_pos");
             if (!stop && !head && !tail) continue;
             if (stop) result[level].onBumper=panel=="bumper_rear";
             auto& out=triangles[level][stop?2u:(head?3u:0u)+unsigned(panel.ends_with("_pos"))];
