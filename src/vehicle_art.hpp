@@ -37,7 +37,10 @@ public:
     VehicleArt(gfx::Renderer&,CarClass);
     ~VehicleArt();
     bool hasAuthoredLights() const { return rig_.authored(); }
-    void drawAuthoredLights(const Mat4&,VehicleLampState,uint64_t instance) const;
+    void drawAuthoredLights(const Mat4&,VehicleLampState,uint64_t instance,
+                            float rearFade=1.f,float frontFade=1.f,float rearReach=0.f,
+                            float beamScattering=0.f) const;
+    const gfx::Light& rearBank(unsigned bank,VehicleLampState state) const { return rig_.rearBank(bank,state); }
     CarClass model() const { return car_; }
     const VehicleFitment& fitment() const { return fitment_; }
     unsigned draw(const Mat4& pose,const VehicleLook&,std::span<const Wheel> wheels,float distance,

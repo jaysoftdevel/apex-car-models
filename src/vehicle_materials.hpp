@@ -19,7 +19,7 @@ inline OpticalSurface opticalSurface(std::string_view group,std::string_view mat
     }
     if (material=="Head cover" && (group=="headlamp_neg" || group=="headlamp_pos"))
         return OpticalSurface::HeadCover;
-    if (material=="Tail cover" && (group=="taillamp_neg" || group=="taillamp_pos"))
+    if (material=="Tail cover" && (group=="taillamp_neg" || group=="taillamp_pos" || group=="rear_deck" || group=="bumper_rear"))
         return OpticalSurface::TailCover;
     return OpticalSurface::Solid;
 }

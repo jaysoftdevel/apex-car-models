@@ -131,6 +131,7 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
     std::array<std::array<bool,5>,vehicleMeshLods> core{};
     std::array<bool,vehicleMeshLods> cabins{};
     std::array<std::array<bool,4>,vehicleMeshLods> lampLiners{};
+    std::array<std::array<bool,2>,vehicleMeshLods> centreStops{};
     for (const auto& source:model_.parts()) {
         const std::string_view name=source.nodeName;
         if (name==vehicle_shadow::shellNode) { shellCaster_=source.mesh; continue; }
@@ -159,6 +160,8 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
                 return group==entry.first;
             }); panel!=panelNames.end()) part.panel=panel->second;
         if (group=="cabin") cabins[level]=true;
+        if ((group=="rear_deck" || group=="bumper_rear") && source.materialName=="Stop lens")
+            centreStops[level][unsigned(group=="bumper_rear")]=true;
         const auto lamp=unsigned(part.panel)-firstLamp;
         if (lamp<lampLiners[level].size() && source.materialName=="Optical liner") lampLiners[level][lamp]=true;
         if (source.material.alphaMode==gfx::AlphaMode::Blend) {
@@ -195,7 +198,9 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
             const auto lamp=unsigned(part.panel)-firstLamp;
             const auto& liners=lampLiners[level];
             const bool backed=vehicle_material::cabinGlass(part.optics)?cabins[level]:
-                lamp<liners.size() && liners[lamp];
+                (lamp<liners.size() && liners[lamp]) ||
+                (part.panel==CrashPart::RearDeck && centreStops[level][0]) ||
+                (part.panel==CrashPart::RearBumper && centreStops[level][1]);
             if (!backed) part.optics=OpticalSurface::Solid;
         }
     }
@@ -323,6 +328,12 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         if (part.optics==OpticalSurface::SideGlass)
             vehicle_material::installedTint(material,look.style,part.panel==CrashPart::RearWindow);
         if (look.npc) vehicle_material::npcGlass(material,part.optics,part.panel==CrashPart::RearWindow);
+    } else if (name=="Optical housing" || name=="Optical liner") {
+        // Keep the bezel and opaque backing dark even when an exporter
+        // shares emissive parameters with the surrounding lamp assembly.
+        material.emissive={0,0,0,1};
+        material.emissiveTexture={};
+        material.probeReflectionsOnly=true;
     } else if (name=="Head projector" || name=="Head cover" || name=="Daytime ring") {
         const auto lamp=hasAuthoredLights()?Color{1,1,1,1}:headlightTint();
         const auto cover=vehicle_material::lampCoverResponse(look.wetness,look.dirt,lampOutput);
@@ -333,11 +344,12 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
             material.roughness=.17f;
             output=4.0f*frontPower*cover.transmission;
         } else if (name=="Daytime ring") {
-            output=(.53f+.48f*frontPower)*cover.transmission;
+            output=(.53f+2.10f*frontPower)*cover.transmission;
+            material.temporalReactive=frontPower>.01f;
         } else {
             // Transparent polycarbonate keeps a small reflected highlight.
             // Scatter belongs on the cover and the projector supplies the core.
-            output=(.049f+.30f*cover.surfaceHaze)*frontPower;
+            output=0.f;
             material.roughness=std::clamp(material.roughness,.076f,.16f)+cover.surfaceHaze*.48f;
             material.probeReflectionsOnly=true;
             if (part.optics==OpticalSurface::HeadCover) {
@@ -358,7 +370,8 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     } else if (name=="Tail lens") {
         // A red core should remain distinguishable from the brake and
         // indicator optics after the display shoulder compresses highlights.
-        const float intensity=(.28f*look.headlight*look.tailLampGain+look.rearLampFill+2.18f*look.brake*look.brakeLampGain)*lampOutput;
+        const float intensity=(.88f*look.headlight*look.tailLampGain+look.rearLampFill+
+            (rig_.separateStopCells()?0.f:2.18f*look.brake*look.brakeLampGain))*lampOutput;
         material.temporalReactive=look.brake>.01f;
         material.emissive={intensity,intensity*.017f,intensity*.006f,1};
     } else if (name=="Stop lens") {
@@ -395,7 +408,7 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     }
     if (hasAuthoredLights()) {
         // Only the lens material uses display-space gains. Scene illumination
-        // comes from the untouched photometric source, once per instance.
+        // uses the same bank and switching state as the scene lights.
         using Kind=VehicleLampKind;
         const auto kind=(name=="Head projector" || name=="Daytime ring" || name=="Head cover")?Kind::Head:
             (name=="Tail lens" || name=="Stop lens" || name=="Tail cover")?Kind::Tail:
@@ -404,8 +417,11 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
                     Kind::FrontSignal:Kind::RearSignal):Kind::Count;
         if (kind!=Kind::Count) {
             const unsigned side=part.panel==CrashPart::RightHeadlight || part.panel==CrashPart::RightTaillight?1u:0u;
-            const auto color=rig_.lens(kind,side,{look.headlight>0.f,look.brake>0.f,look.reverse,look.indicators},
-                                      name=="Stop lens");
+            const bool high=part.panel==CrashPart::RearDeck || part.panel==CrashPart::RearBumper;
+            const auto circuit=name=="Head projector"?LensCircuit::Projector:
+                name=="Daytime ring"?LensCircuit::Guide:name=="Tail lens"?LensCircuit::Tail:
+                name=="Stop lens"?(high?LensCircuit::HighStop:LensCircuit::Brake):LensCircuit::Combined;
+            const auto color=rig_.lens(kind,side,{look.headlight>0.f,look.brake>0.f,look.reverse,look.indicators},circuit);
             const auto power=std::max({material.emissive.r,material.emissive.g,material.emissive.b});
             material.emissive={power*color.r,power*color.g,power*color.b,1.f};
         } else if (name=="Registration light" || name=="Glassport registration") {
@@ -442,17 +458,30 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     }
     // Let only backed panes and lenses transmit. Texture and vertex alpha cannot
     // cut holes in a solid panel, even when the imported material is marked Mask or Blend.
+    if (part.optics==OpticalSurface::HeadCover || rearCover) {
+        // A tinted shell is a dielectric, not a luminous panel. Both faces
+        // of a closed polycarbonate shell can project onto the same LED.
+        material.albedo.a=std::min(material.albedo.a,rearCover?.14f:.08f);
+        material.emissive={0,0,0,1};
+        material.emissiveTexture={};
+    }
     if (part.optics==OpticalSurface::Solid) vehicle_material::seal(material);
     else material.albedoTexture={}; // The pane's authored tint controls transmission uniformly.
     return material;
 }
 
-void VehicleArt::drawAuthoredLights(const Mat4& pose,VehicleLampState state,uint64_t instance) const {
+void VehicleArt::drawAuthoredLights(const Mat4& pose,VehicleLampState state,uint64_t instance,
+                                    float rearFade,float frontFade,float rearReach,float beamScattering) const {
     if (!hasAuthoredLights()) return;
     const auto chassis=pose*rf::compose({0,0,-carSpec(car_).massCenter()});
     for (size_t i=0;i<rig_.size();++i) {
-        auto light=rig_.sample(i,chassis,state);
+        auto light=rig_.rendered(i,chassis,state,instance!=0,rearFade,frontFade,rearReach);
         if (light.intensity<=0.f || light.color.r+light.color.g+light.color.b<=0.f) continue;
+        // Room previews have no weather. In the world, follow atmospheric
+        // density just as a generated projector would. Full-strength KHR
+        // volume scattering bleaches the light guides when seen head-on.
+        if (light.spotPattern==gfx::SpotPattern::LowBeam || light.spotPattern==gfx::SpotPattern::TrafficLowBeam)
+            light.fogScattering=rf::clamp(beamScattering);
         light.shadowId=(1ull<<61)|(instance<<24)|uint64_t(i+1);
         renderer_.light(light);
     }
