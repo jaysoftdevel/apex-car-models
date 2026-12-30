@@ -30,6 +30,7 @@ struct VehicleLook {
     bool stableShadow{};
     float brakeLampGain=1.f;
     bool npc{};
+    float indicatorVisibility=1.f;
 };
 
 class VehicleArt {
@@ -63,6 +64,9 @@ public:
     V3 deformedPoint(const Damage&,V3 chassisPoint) const;
     static float steeringWheelAngle(float steering) { return -steering*5.2f; }
     Color headlightTint() const;
+    Color indicatorTint(VehicleLampKind kind,unsigned side,unsigned signals) const {
+        return rig_.lens(kind,side,{false,false,false,signals});
+    }
     float lampOutput(const Damage&,unsigned side,bool front,unsigned level) const;
 
     // File access and material preparation are CPU only. Upload on the render thread.

@@ -434,16 +434,28 @@ void Vehicle::underbody(jsd::PhysicsWorld& world,const TerrainSurface& track,con
             world.forceAt(body,normal*reaction+friction,point);
             bottoming=std::max(bottoming,rf::clamp((penetration*12.f-vn*.08f)*slideSpeed*.065f));
             if (reaction<s.mass*.35f) continue;
-            touching=true;
+            // The broad handling box reaches beyond the cabin. For an
+            // inverted car, test the roof sample itself and recompute
+            // its velocity, including roll. A high corner can be clear
+            // of a bank even while the proxy is sliding on the ground.
+            V3 hit=point,axis=normal,shear=sliding;
+            float closing=-vn;
             if (inverted) {
-                // The broad handling proxy extends beyond the cabin. Project a rollover mark onto its roof.
-                local={x*s.width*.80f,s.height-s.ride-.035f,z*s.length*.41f-s.massCenter()};
+                local={x*s.width*.72f,s.height-s.ride-.035f,z*s.length*.36f-s.massCenter()};
+                hit=rf::transformPoint(basis,local);
+                if (track.elevationAt(hit)<hit.y) continue;
+                axis=track.ground(hit.x,hit.z,true).normal;
+                const auto speedAtRoof=state.velocity+rf::cross(state.angularVelocity,hit-state.position);
+                closing=-rf::dot(speedAtRoof,axis);
+                shear=speedAtRoof+axis*closing;
             }
-            const float impactSpeed=-vn-(inverted?0.f:1.75f);
+            touching=true;
+            const float impactSpeed=closing-(inverted?0.f:1.75f);
             if (!chassisOnGround_ && impactSpeed>std::max(inverted?3.7f:5.2f,groundStrike.speed))
-                groundStrike={point,normal,sliding,local,impactSpeed};
-            if ((inverted || up.y<.56f) && slideSpeed>std::max(3.2f,groundScrape.speed))
-                groundScrape={point,normal,sliding,local,slideSpeed};
+                groundStrike={hit,axis,shear,local,impactSpeed};
+            const float slip=rf::length(shear);
+            if ((inverted || up.y<.56f) && slip>std::max(3.2f,groundScrape.speed))
+                groundScrape={hit,axis,shear,local,slip};
         }
     }
     chassisOnGround_=touching;

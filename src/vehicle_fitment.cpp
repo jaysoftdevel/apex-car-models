@@ -104,15 +104,23 @@ void VehicleFitment::Surface::triangle(V3 a,V3 b,V3 c,float minimumDepth) {
     }
 }
 
-float VehicleFitment::Surface::sample(float u,float v,float fallback) const {
+float VehicleFitment::Surface::sample(float u,float v,float fallback,bool contact) const {
     const float x=(u-u0)/du,y=(v-v0)/dv;
     if (!(x>=0.f && y>=0.f && x<=float(columns-1u) && y<=float(rows-1u))) return fallback;
     const unsigned i=std::min(unsigned(x),columns-2u),j=std::min(unsigned(y),rows-2u);
     const float a=x-float(i),b=y-float(j);
     const auto base=std::size_t(j)*columns+i;
     const std::array values{depths[base],depths[base+1u],depths[base+columns],depths[base+columns+1u]};
-    if (std::ranges::all_of(values,[](float value) { return std::isfinite(value); }))
+    if (std::ranges::all_of(values,[](float value) { return std::isfinite(value); })) {
+        if (contact) {
+            // A single wear patch reaches 48 mm either side of the skin.
+            // Do not interpolate a virtual panel between separated layers.
+            const auto [low,high]=std::ranges::minmax(values);
+            if (high-low>.096f) return fallback;
+        }
         return rf::mix(rf::mix(values[0],values[1],a),rf::mix(values[2],values[3],a),b);
+    }
+    if (contact) return fallback;
 
     // At a panel edge use only the immediately adjacent measured samples.
     // Blending a missing point across an opening would invent a mounting face.
@@ -133,8 +141,9 @@ VehicleFitment::VehicleFitment(CarClass model,const jsd::SceneAsset& asset)
                      carSpec(model).height-carSpec(model).ride+.13f,83u),
              Surface(top_.v0,-top_.v0,257u,-carSpec(model).ride-.08f,
                      carSpec(model).height-carSpec(model).ride+.13f,83u)},
-      ends_{Surface(top_.u0,-top_.u0,129u,sides_[0].v0,carSpec(model).height-carSpec(model).ride+.13f,83u),
-            Surface(top_.u0,-top_.u0,129u,sides_[0].v0,carSpec(model).height-carSpec(model).ride+.13f,83u)},
+      // Bumper lips and recesses need finer samples to keep scuffs on the outer face.
+      ends_{Surface(top_.u0,-top_.u0,257u,sides_[0].v0,carSpec(model).height-carSpec(model).ride+.13f,165u),
+            Surface(top_.u0,-top_.u0,257u,sides_[0].v0,carSpec(model).height-carSpec(model).ride+.13f,165u)},
       mirrors_{Surface(-carSpec(model).width*.68f,-carSpec(model).width*.28f,111u,0.f,carSpec(model).height*.64f,109u),
                Surface(carSpec(model).width*.28f,carSpec(model).width*.68f,111u,0.f,carSpec(model).height*.64f,109u)} {
     const auto& car=carSpec(model);
@@ -240,6 +249,16 @@ VehicleFitment::VehicleFitment(CarClass model,const jsd::SceneAsset& asset)
         body_.add({-car.width*.5f,-car.ride,-car.length*.5f});
         body_.add({car.width*.5f,car.height-car.ride,car.length*.5f});
     }
+}
+
+float VehicleFitment::contactGap(ContactFace face,float sign,V3 point) const {
+    constexpr float invalid=std::numeric_limits<float>::quiet_NaN();
+    const auto index=unsigned(sign>0.f);
+    if (face==ContactFace::End)
+        return ends_[index].sample(point.x,point.y,invalid,true)*sign-point.z;
+    if (face==ContactFace::Side)
+        return sides_[index].sample(point.z,point.y,invalid,true)*sign-point.x;
+    return top_.sample(point.x,point.z,invalid,true)-point.y;
 }
 
 float VehicleFitment::top(float x,float z,float fallback) const {
