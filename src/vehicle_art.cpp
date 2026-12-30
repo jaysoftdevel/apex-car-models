@@ -371,11 +371,11 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
         // A red core should remain distinguishable from the brake and
         // indicator optics after the display shoulder compresses highlights.
         const float intensity=(.88f*look.headlight*look.tailLampGain+look.rearLampFill+
-            (rig_.separateStopCells()?0.f:2.18f*look.brake*look.brakeLampGain))*lampOutput;
+            (rig_.separateStopCells()?0.f:2.18f*look.brake*look.brakeLampGain*brakeGlowGain))*lampOutput;
         material.temporalReactive=look.brake>.01f;
         material.emissive={intensity,intensity*.017f,intensity*.006f,1};
     } else if (name=="Stop lens") {
-        const float intensity=2.40f*look.brake*look.brakeLampGain*lampOutput;
+        const float intensity=2.40f*look.brake*look.brakeLampGain*brakeGlowGain*lampOutput;
         material.temporalReactive=look.brake>.01f;
         material.emissive={intensity,intensity*.044f,intensity*.018f,1};
     } else if (name=="Indicator lens") {

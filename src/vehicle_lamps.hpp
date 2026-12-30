@@ -8,6 +8,10 @@ namespace relay {
 
 enum class VehicleLampKind : unsigned { Head, Tail, Reverse, FrontSignal, RearSignal, Count };
 
+// Shared by emissive lenses, near halos and unresolved traffic lamps.
+// Keep this display gain separate from the KHR light's candela and range.
+inline constexpr float brakeGlowGain=1.50f;
+
 struct VehicleLampState {
     bool running{},brake{},reverse{};
     unsigned indicators{};
