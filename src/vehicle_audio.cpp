@@ -64,24 +64,7 @@ EngineWave engineWave(const std::array<EngineHarmonic,N>& harmonics) {
     return wave;
 }
 
-// A periodic pressure transient, with partials grouped by octave. Crossfade
-// each octave out *before* its highest order can fold back at Nyquist.
-// All tables are built on the loading thread and shared by every voice.
-EngineWave pressureBand(unsigned first) {
-    EngineWave wave{};
-    for (unsigned order=first;order<first*2;++order) {
-        const float k=float(order);
-        const float amplitude=.62f/std::pow(k,1.14f);
-        const float offset=.7f-std::atan(k*.42f);
-        for (unsigned i=0;i<wave.size();++i)
-            wave[i]+=amplitude*std::sin((2.f*rf::pi*k*float(i))/float(wave.size())+offset);
-    }
-    return wave;
-}
-
 struct EngineWaves {
-    std::array<EngineWave,5> blowdown{pressureBand(1),pressureBand(2),pressureBand(4),
-                                     pressureBand(8),pressureBand(16)};
     // One period is 720 crank degrees. Sixteen firings give the dominant order;
     // the exhaust bank balance supplies the lower orders.
     EngineWave body=engineWave(std::array<EngineHarmonic,4>{{
@@ -255,54 +238,6 @@ float motorSound(const EngineWaves& waves,const EngineSynthesis& synth,double cy
     const float rotor=.19f*tone(4,.05)+.37f*tone(8,.0)+.105f*tone(16,.13);
     const float gear=(.07f+.05f*synth.specificOutput)*tone(26,.29);
     return (.65f+.35f*power)*rotor+gear+.043f*air;
-}
-
-float exhaustSound(const EngineWaves& waves,const EngineAudioProfile& profile,
-                   double cycle,double step,float rpm,float power,float idle,
-                   float pulse,float drift,float air,float release) noexcept {
-    const auto& engine=profile.voicing;
-    const auto& synth=profile.synth;
-    const float speed=ease(synth.idle,synth.redline,rpm);
-    const auto phase=cycle+double(drift)*(.028+.027*idle);
-    const double firing=phase*engine.firingOrder;
-    const float bandwidth=float(step)*float(engine.firingOrder);
-    // Closed throttle softens blowdown. Valve area, port timing, exhaust energy
-    // and turbine backpressure affect how much high-frequency detail escapes.
-    const float flow=.54f+.28f*power+.13f*speed+.19f*synth.valveFlow+
-        .11f*synth.specificOutput-.11f*synth.turboBar;
-    float pressure=0.f,gain=1.f;
-    for (unsigned band=0;band<waves.blowdown.size();++band) {
-        const float width=bandwidth*float((2u<<band)-1u);
-        if (width>=.45f) break;
-        pressure+=gain*(1.f-ease(.30f,.45f,width))*waveSample(waves.blowdown[band],firing);
-        gain*=std::min(1.11f,flow);
-    }
-    // Unequal header paths reintroduce lower engine orders. A cross-plane V8
-    // has closely grouped events on each bank and a strong 1.5 / 2.5 order pair.
-    const double bank=phase*std::max(1u,engine.firingOrder/2u);
-    float headers=0.f;
-    if (synth.rotary) {
-        headers=.075f*waveSample(waves.sine,phase*2.+.10)+.11f*waveSample(waves.sine,phase*4.+.34);
-    } else switch (engine.layout) {
-    case ExhaustLayout::CrossPlane:
-        headers=.27f*waveSample(waves.sine,phase*3.+.16)+.20f*waveSample(waves.sine,phase*5.+.32)+
-            .10f*waveSample(waves.sine,phase*2.+.29);
-        break;
-    case ExhaustLayout::Flat:
-        headers=.28f*waveSample(waves.sine,bank+.44)+.15f*waveSample(waves.sine,phase*2.+.12);
-        break;
-    case ExhaustLayout::SplitBank:
-        headers=.19f*waveSample(waves.sine,bank+.21)+.08f*waveSample(waves.sine,phase*2.+.16);
-        if (synth.fourBanks) headers+=.14f*waveSample(waves.sine,phase*std::max(1u,engine.firingOrder/4u)+.28);
-        break;
-    case ExhaustLayout::Inline:
-        headers=.09f*waveSample(waves.sine,bank+.11)+.047f*waveSample(waves.sine,phase+.32);
-        break;
-    }
-    const float valveNoise=(.032f+.056f*speed*synth.valveFlow+.11f*power)*(.91f+.56f*pressure);
-    const float bark=release*(.18f+.12f*synth.specificOutput);
-    const float exhaust=(.26f+.17f*power+.04f*speed)*(pressure+headers)*pulse;
-    return exhaust+air*(valveNoise+bark)+bark*.42f*headers;
 }
 
 float combustionSound(const EngineWaves& waves,const EngineVoicing& voicing,double cycle,double step,
@@ -675,10 +610,30 @@ EngineAudioProfile loadCarEngineAudioProfile(const std::filesystem::path&,CarCla
     const float torque=ease(90.f,850.f,spec.torque);
     const float cylinderSize=ease(.27f,.85f,litres/float(std::max(1u,engine.firingOrder)));
     synth.specificOutput=ease(30.f,155.f,spec.powerKw/litres);
+    if (stats && !stats->exhaustLayout.empty()) {
+        synth.pipes=stats->exhaustLayout=="dual"?PipeLayout::Dual:
+            stats->exhaustLayout=="h-pipe"?PipeLayout::H:
+            stats->exhaustLayout=="x-pipe"?PipeLayout::X:PipeLayout::Single;
+        synth.pipeLengthMm=stats->pipeLengthMm;
+        synth.pipeDiameterMm=stats->pipeDiameterMm;
+        synth.headerSpreadMm=stats->headerSpreadMm;
+        synth.muffling=stats->muffling;
+        synth.overrun=stats->overrun;
+    } else {
+        // Old sidecars and traffic have no measured pipework.
+        const bool pair=engine.layout!=ExhaustLayout::Inline;
+        synth.pipes=engine.layout==ExhaustLayout::CrossPlane?PipeLayout::H:
+            pair?PipeLayout::Dual:PipeLayout::Single;
+        synth.pipeLengthMm=stats && stats->position!="front"?1570.f:2690.f;
+        synth.pipeDiameterMm=42.f+32.f*displacement+7.f*synth.specificOutput;
+        synth.headerSpreadMm=engine.layout==ExhaustLayout::Flat?460.f:pair?235.f:125.f;
+        synth.muffling=.76f-.38f*synth.specificOutput-.13f*displacement;
+        synth.overrun=.06f+.40f*synth.specificOutput;
+    }
     engine.gain=.83f+.16f*torque+.09f*synth.specificOutput;
     engine.body=.80f+.46f*displacement+.13f*cylinderSize;
     engine.brightness=.80f+.22f*synth.valveFlow+.20f*synth.specificOutput-.12f*cylinderSize;
-    engine.intake=.071f+.048f*synth.valveFlow+.029f*synth.specificOutput;
+    engine.intake=.041f+.032f*synth.valveFlow+.018f*synth.specificOutput;
     engine.idlePulse=.055f+.083f*cylinderSize+(engine.layout==ExhaustLayout::CrossPlane?.12f:0.f);
     engine.shiftCut=.38f+.33f*ease(.06f,.23f,spec.shiftSeconds);
     return profile;
@@ -755,16 +710,50 @@ void VehicleAudio::setSampleRate(unsigned rate) {
         if (!synth.active || synth.electric) continue;
         const float chamber=profile.voicing.displacementLitres/float(std::max(1u,profile.voicing.firingOrder));
         const float volume=ease(.20f,.90f,chamber);
-        synth.modes[0]=bandpass(rf::mix(285.f,118.f,volume),2.1f);
-        synth.modes[1]=bandpass(rf::mix(870.f,1580.f,synth.valveFlow)-235.f*volume,2.7f);
+        const float bore=ease(35.f,90.f,synth.pipeDiameterMm);
+        const float open=1.f-synth.muffling;
+        const float hotGas=430.f+52.f*synth.specificOutput;
+        const float quarter=250.f*hotGas/(synth.pipeLengthMm+.3f*synth.pipeDiameterMm);
+        const float rateF=float(rate);
+        synth.spreadFrames=rateF*.001f*synth.headerSpreadMm/hotGas;
+        synth.scatterFrames=rateF*.00033f;
+        // A crossover mixes banks. Separate pipes retain more of their
+        // individual timing, especially with a cross-plane crank.
+        switch (synth.pipes) {
+        case PipeLayout::Single: synth.bankOffset=0.f; synth.bankBias=.14f+.065f*open; break;
+        case PipeLayout::Dual:   synth.bankOffset=.83f; synth.bankBias=.32f; break;
+        case PipeLayout::H:      synth.bankOffset=.62f; synth.bankBias=.42f; break;
+        case PipeLayout::X:      synth.bankOffset=.24f; synth.bankBias=.17f; break;
+        }
+        // Each firing launches a steep pressure front with a slower tail.
+        // Bore and chamber volume lengthen the pulse. Turbines soften the front.
+        const float tail=.00125f+.00095f*volume+.00061f*bore+(synth.rotary?.00032f:0.f);
+        synth.edge=std::clamp(.17f+.62f*open+.17f*synth.valveFlow-.13f*synth.turboBar+
+                             (synth.rotary?.18f:0.f),.13f,1.f);
+        synth.decay=std::exp(-1.f/(tail*rateF));
+        synth.rise=std::exp(-1.f/((.00039f-.00031f*synth.edge)*rateF));
+        synth.dc=jsd::audio::OnePole::coefficient(28.f,rate);
+        synth.airScale=std::sqrt(rateF/48000.f);
+        // Tuned tailpipe, collector, port and intake resonances stay fixed in
+        // Hz. The changing engine orders excite each of them in turn.
+        synth.modes[0]=bandpass(quarter,1.34f+open*.93f);
+        synth.modes[1]=bandpass(quarter*(synth.pipes==PipeLayout::H?2.45f:3.f),1.25f+open);
+        synth.modes[2]=bandpass(315.f+208.f*(1.f-bore)+141.f*synth.valveFlow,1.55f);
+        synth.modes[3]=bandpass((synth.rotary?1580.f:1010.f)+340.f*synth.valveFlow-235.f*volume,2.1f);
+        // Diffuse low-frequency flow in the silencer. Normalize the filter
+        // for broadband noise so the rumble survives sample-rate changes.
+        synth.modes[4]=bandpass(48.f+1.42f*quarter+21.f*volume,.81f);
+        synth.modes[4].drive=std::sqrt(synth.modes[4].drive);
         // An impact excites a short metallic ring, lower for larger chambers.
         // Match the impulse peak across output rates rather than its DC gain.
         synth.knock=bandpass(synth.rotary?2470.f:rf::mix(2210.f,1380.f,volume),12.f);
         synth.knock.drive=.36f;
     }
     for (auto& voice:voices_) {
+        if (voice.pulse.primed) voice.pulse={};
         voice.tract={};
         voice.knock={};
+        voice.nitrous.rush=voice.nitrous.spray={};
     }
     bodyCutoff_=jsd::audio::OnePole::coefficient(295.f,rate);
     bassLowCutoff_=jsd::audio::OnePole::coefficient(195.f,rate);
@@ -802,6 +791,14 @@ void VehicleAudio::setSampleRate(unsigned rate) {
     wallBend_=2.f*(1.f-std::cos(2.f*rf::pi*hz[4]*inverseRate_));
     airSlow_=jsd::audio::OnePole::coefficient(360.f,rate);
     airFast_=jsd::audio::OnePole::coefficient(3900.f,rate);
+    // Broad, noise-normalized intake and nozzle bands keep the gas rush
+    // independent of the output rate, without introducing another pitch.
+    nitrousRush_=bandpass(345.f,.74f);
+    nitrousSpray_=bandpass(2620.f,.83f);
+    nitrousRush_.drive=std::sqrt(nitrousRush_.drive);
+    nitrousSpray_.drive=std::sqrt(nitrousSpray_.drive);
+    nitrousValve_=jsd::audio::smoothing(.005f,rate);
+    nitrousLine_=jsd::audio::smoothing(.085f,rate);
     combustionDrift_=jsd::audio::OnePole::coefficient(8.f,rate);
     bandInterval_=std::max(1u,rate/2000u);
     releaseFrames_=unsigned(std::lround(double(rate)*.050));
@@ -937,16 +934,22 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
         const float radial=rf::dot(car.velocity-physics.listenerVelocity,relative)/std::max(3.f,distance);
         target.doppler=i || !cabin?rf::clamp(343.f/(343.f+rf::clamp(finite(radial),-110.f,110.f)),.76f,1.30f):1.f;
         const auto inductionRelative=cabin?rf::V3{}:relative+car.inductionOffset;
+        if (!car.electric && engineGain>0.f && detail>audible) {
+            // Keep the spatial gain live after cutoff while the line vents.
+            target.injection=car.gear>0 && throttle>0.f?unit(car.injection):0.f;
+            target.nitrous=spatial(inductionRelative,right,18.f,detail*audibleRange*intakeGain*
+                transmission*(cabin?.77f:1.f)*(i?.51f:1.f));
+            target.nitrousFilter=jsd::audio::OnePole::coefficient((cabin?2000.f:7100.f)*distanceFilter,rate_);
+        }
         if (!car.electric && voicing.intake>0.f && detail>audible) {
             const float breath=ease(.10f,.92f,throttle)*ease(idleRpm*1.14f,idleRpm*3.25f,target.rpm);
-            // The same metered injection that moves the lens drives a short
-            // intake rush. Publish only continuous controls to the audio thread.
-            const float jet=unit(car.injection);
-            target.intakeAir=rf::mix(rf::mix(.17f,.80f,boost),.93f,jet);
+            target.intakeAir=profile && profile->synth.active?rf::mix(.76f,.93f,boost):
+                rf::mix(.17f,.80f,boost);
             target.induction=spatial(inductionRelative,right,14.f,detail*audibleRange*intakeGain*
-                breath*(.35f+.65f*power)*(1.f-.65f*shift)*(voicing.intake+.081f*jet)*(cabin?1.10f:1.f)*transmission);
+                breath*(.35f+.65f*power)*(1.f-.65f*shift)*voicing.intake*(cabin?1.10f:1.f)*transmission);
         }
-        const auto synth=profile?profile->synth:EngineSynthesis{};
+        static constexpr EngineSynthesis fallbackSynth{};
+        const auto& synth=profile?profile->synth:fallbackSynth;
         const float capacity=rf::clamp(finite(car.superchargerCapacityBar),0.f,3.f);
         target.chargerInstalled=!car.electric && capacity>0.f;
         if (target.chargerInstalled) {
@@ -973,7 +976,7 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
             const float amountAir=detail*audibleRange*intakeGain*transmission*
                 (cabin?.64f:1.f)*std::min(1.8f,synth.turboBar);
             target.chargerInstalled=true;
-            target.charger=spatial(inductionRelative,right,16.f,amountAir*.049f*control.spool);
+            target.charger=spatial(inductionRelative,right,16.f,amountAir*.032f*control.spool);
             target.bypass=spatial(inductionRelative,right,17.f,amountAir*.24f*bleed);
             const float shaftHz=520.f+(synth.twinTurbo?2580.f:2250.f)*control.spool;
             target.chargerHz=std::min(shaftHz*target.doppler,float(rate_)*.14f);
@@ -1146,6 +1149,7 @@ void VehicleAudio::resetVoice(VehicleVoice& voice,const VehicleMixState& target,
     voice.tailFrames=startFrames_;
     voice.cycles=double(index)*2.381;
     voice.noise=0x9c5e3b4du+index*0x38fda743u;
+    voice.nitrous.noise=0xdb4f0b91u+index*0x7537bc2au;
     if (target.profile<assets_.engines.size()) {
         const auto& profile=assets_.engines[target.profile];
         const auto& samples=profile.layers;
@@ -1194,6 +1198,98 @@ void VehicleAudio::updateEngineBands(VehicleVoice& voice,std::span<const EngineL
     voice.bandFrames=bandInterval_;
 }
 
+float VehicleAudio::exhaustSound(VehicleVoice& voice,const EngineAudioProfile& profile,
+                                 double step,float air) const noexcept {
+    const auto& spec=profile.synth;
+    const auto& engine=profile.voicing;
+    auto& p=voice.pulse;
+    const float power=voice.power;
+    const float speed=ease(spec.idle,spec.redline,voice.rpm);
+    const double turns=voice.cycles*engine.firingOrder;
+    const double event=std::floor(turns);
+    const float phase=float(turns-event);
+    float impact=0.f;
+    if (!p.primed || phase<p.previous) {
+        // Advance the same noise sequence even when damaged. A repair can
+        // restore a firing without changing the engine clock or other voices.
+        const float scatter=noiseSample(voice.noise);
+        const float timing=noiseSample(voice.noise);
+        const float residual=noiseSample(voice.noise);
+        const unsigned firing=unsigned(event);
+        const bool cross=engine.layout==ExhaustLayout::CrossPlane;
+        const bool flat=engine.layout==ExhaustLayout::Flat;
+        // L R L L R L R R. Bank gaps on the V8 alternate 90/180/270 degrees.
+        const bool right=cross?((0xd2u>>(firing&7u))&1u)!=0:(firing&1u)!=0;
+        const float bank=right?1.f:-1.f;
+        const float runner=float((firing*5u+3u)%7u)/6.f;
+        const float unequal=flat?.95f:spec.bankOffset;
+        const float path=(1.f-unequal)*runner+unequal*float(right);
+        const float idle=voice.idleBody;
+        p.flutter+=.24f*(timing-p.flutter);
+        const float wander=(1.f+timing)*(.42f+idle*1.16f+.28f*power);
+        const float remainder=p.primed?phase/std::max(.000001f,float(step)*engine.firingOrder):0.f;
+        const float arrival=1.f-std::min(1.f,remainder)+spec.spreadFrames*path+
+                            spec.scatterFrames*wander;
+        float energy=(1.f+bank*spec.bankBias)*(.82f+.36f*runner);
+        energy*=1.f+scatter*(.14f+idle*.17f+.065f*power)+.15f*p.flutter;
+        energy*=1.f+voice.idlePulse*waveSample(engineWaves().idleCadence,voice.cycles);
+        if (spec.fourBanks) energy*=(firing&2u)?1.18f:.82f;
+        if (voice.damage>0.f) {
+            const bool weak=firing==0u || (spec.rotary && firing==engine.firingOrder/2u);
+            const float chance=ease(.10f,.95f,voice.damage)*(weak?.84f:.18f+.15f*power);
+            const float leak=voice.damage*(weak?.74f:.09f)*(.88f+.12f*scatter);
+            const float loss=.5f+.5f*scatter<chance?
+                std::max(leak,.98f*ease(.08f,.65f,voice.damage)):leak;
+            energy*=1.f-loss;
+            impact=voice.damage*(.14f+.26f*power)*(weak?1.f:.46f*loss);
+        }
+        // A rotary port stays open longer, with a second pressure shoulder.
+        if (spec.rotary) p.emit(arrival+3.1f*spec.scatterFrames,.33f*energy);
+        p.emit(arrival,energy);
+        // Intermittent afterfire on throttle lift. Gate it by energy in the
+        // exhaust and slow the burst rate as cylinder count and RPM rise.
+        const float pop=voice.release*spec.overrun;
+        if (.5f+.5f*residual<pop*14.f/std::max(40.f,voice.rpm*engine.firingOrder/120.f)) {
+            p.emit(arrival+spec.scatterFrames*3.4f,1.15f+1.55f*pop);
+            p.overrun=pop;
+        }
+        p.primed=true;
+    }
+    p.previous=phase;
+    const float fire=p.arrivals[p.cursor];
+    p.arrivals[p.cursor]=0.f;
+    p.cursor=(p.cursor+1u)&1023u;
+    p.slow=p.slow*spec.decay+fire;
+    p.fast=p.fast*spec.rise+fire;
+    p.overrun=p.overrun>1e-6f?p.overrun*spec.decay:0.f;
+    const float pressure=p.slow-p.fast;
+    smooth(p.dc,pressure,spec.dc);
+    const float ac=pressure-p.dc;
+    const float open=1.f-spec.muffling;
+    // Gate turbulent flow with individual port openings. The broad noisy
+    // component grows with the throttle, avoiding a continuous whistle.
+    const float rush=air*spec.airScale*(.28f+.24f*pressure+.5f*p.overrun);
+    const float gas=ac+rush*(.32f+.68f*power);
+    const float bass=voice.tract[0].process(gas,spec.modes[0]);
+    const float collector=voice.tract[1].process(gas,spec.modes[1]);
+    const float throat=voice.tract[2].process(gas+.42f*rush,spec.modes[2]);
+    const float ports=voice.tract[3].process(ac+1.7f*rush,spec.modes[3]);
+    const float flow=voice.tract[4].process(voice.airSlow,spec.modes[4]);
+    const float load=.66f+.34f*power;
+    float output=(.43f+.17f*open)*ac+(.72f+.25f*open)*bass+.52f*collector;
+    output+=spec.edge*((.12f+.21f*power)*throat+(.055f+.17f*power*speed)*ports);
+    output+=rush*(.07f+.12f*power*spec.edge);
+    const float rumble=spec.pipes==PipeLayout::Single?.225f:.126f;
+    output+=flow*(.12f+.88f*power)*rumble*(.78f+.52f*pressure);
+    output*=load*(.84f+.23f*open)*(spec.rotary?.84f:1.f);
+    if (voice.damage>0.f) {
+        // Missing pulses can increase AC energy in the resonators. Reduce
+        // gas pressure with compression loss while leaving the knock audible.
+        output=output*(1.f-.35f*voice.damage)+voice.knock.process(impact,spec.knock);
+    }
+    return output;
+}
+
 void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,std::span<float> stereo) noexcept {
     const auto* profile=voice.profile<assets_.engines.size()?&assets_.engines[voice.profile]:nullptr;
     const auto samples=profile?std::span<const EngineLoop>(profile->layers):std::span<const EngineLoop>{};
@@ -1212,6 +1308,13 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
     const bool chargerActive=target.chargerInstalled &&
         level(target.charger)+level(target.bypass)+level(voice.chargerGain)+level(voice.bypassGain)>audible;
     if (!chargerActive) voice.chargerGain=voice.bypassGain={};
+    auto& jet=voice.nitrous;
+    const bool injecting=engineActive && target.injection+jet.valve+jet.pressure>audible;
+    if (!injecting && jet.pressure>0.f) {
+        const auto seed=jet.noise;
+        jet={};
+        jet.noise=seed;
+    }
     const bool live=target.profile==voice.profile;
     const float rpmTarget=live?target.rpm:voice.rpm;
     const float powerTarget=live?target.power:voice.power;
@@ -1234,10 +1337,10 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
         for (auto& band:voice.engine) band.gain=0.f;
         voice.engineGain={};
         voice.filter={};
+        if (voice.pulse.primed) voice.pulse={};
         voice.tract={};
         voice.knock={};
         voice.damage=0.f;
-        voice.pulseGain=voice.pulseTarget=1.f;
         voice.release=0.f;
         voice.bassLow=voice.bassSub={};
         voice.bass=0.f;
@@ -1338,39 +1441,7 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
                 } else {
                     smooth(voice.idlePulse,idlePulseTarget,smoothLoad_);
                     smooth(voice.release,target.release,smoothGain_);
-                    // Energy fluctuates a little with each firing, most at cold
-                    // idle. Keep a continuous waveform across callback boundaries.
-                    const double turns=voice.cycles*profile->voicing.firingOrder;
-                    const float phase=float(turns-std::floor(turns));
-                    float impact=0.f;
-                    if (phase<voice.previousPulse) {
-                        const float scatter=noiseSample(voice.noise);
-                        voice.pulseTarget=1.f+scatter*(.046f+.12f*voice.idleBody);
-                        if (voice.damage>0.f) {
-                            // One weak cylinder per cycle, or the same rotor on
-                            // each shaft revolution. Keep the crank speed intact.
-                            const bool weak=turns<1. || (profile->synth.rotary &&
-                                std::floor(turns)==.5*profile->voicing.firingOrder);
-                            const float severity=ease(.10f,.95f,voice.damage);
-                            const float chance=severity*(weak?.84f:.18f+.15f*voice.power);
-                            const float leak=voice.damage*(weak?.74f:.09f)*(.88f+.12f*scatter);
-                            const float loss=.5f+.5f*scatter<chance?
-                                std::max(leak,.98f*ease(.08f,.65f,voice.damage)):leak;
-                            voice.pulseTarget*=1.f-loss;
-                            impact=voice.damage*(.14f+.26f*voice.power)*(weak?1.f:.46f*loss);
-                        }
-                    }
-                    voice.previousPulse=phase;
-                    smooth(voice.pulseGain,voice.pulseTarget,airSlow_);
-                    const float pulse=voice.pulseGain*(1.f+voice.idlePulse*waveSample(waves.idleCadence,voice.cycles));
-                    sample=exhaustSound(waves,*profile,voice.cycles,cycleStep,voice.rpm,voice.power,voice.idleBody,
-                                        pulse,voice.combustionDrift,air,voice.release);
-                    const auto& modes=profile->synth.modes;
-                    const float pipe=voice.tract[0].process(sample,modes[0]);
-                    const float port=voice.tract[1].process(sample,modes[1]);
-                    sample=.89f*sample+.29f*pipe+(.22f+.34f*voice.power)*port;
-                    if (voice.damage>0.f)
-                        sample+=voice.knock.process(impact,profile->synth.knock);
+                    sample=exhaustSound(voice,*profile,cycleStep,air);
                 }
             } else if (runningEngine && w16) {
                 const double phase=voice.cycles+double(voice.combustionDrift)*.038;
@@ -1424,6 +1495,13 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
                 const float recorded=voice.neutralTone.process(playback,voice.neutralAlpha)*neutral->trim;
                 exhaust=rf::mix(exhaust,recorded,voice.neutral);
             }
+            if (injecting) {
+                smooth(jet.valve,target.injection,nitrousValve_);
+                smooth(jet.pressure,jet.valve,nitrousLine_);
+                // Reinforce the actual car's exhaust pulses under extra load.
+                const float body=jet.body.process(exhaust,bodyCutoff_);
+                exhaust+=jet.valve*(.08f*exhaust+.16f*body);
+            }
             // Round strong individual exhaust peaks before they can duck the whole mix.
             constexpr float knee=.86f,headroom=.30f;
             const float excess=std::abs(exhaust)-knee;
@@ -1440,8 +1518,22 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
             const float phase=voice.chargerPhase+.014f*voice.combustionDrift;
             const float whine=.62f*waveSample(waves.sine,phase)+
                 .135f*waveSample(waves.sine,2.f*phase+.17f)+.034f*waveSample(waves.sine,3.f*phase+.34f);
-            add(output,layered?.32f*whine+.24f*air:whine+.30f*air,voice.chargerGain);
+            const float blower=synthetic?.36f*whine+.68f*air:
+                layered?.32f*whine+.24f*air:whine+.30f*air;
+            add(output,blower,voice.chargerGain);
             add(output,air,voice.bypassGain);
+        }
+        if (injecting) {
+            // Fast valve vs. slower line pressure gives a bright attack, a
+            // deeper sustained rush and a short vent without retriggering.
+            const float opening=std::max(0.f,jet.valve-jet.pressure);
+            const float vent=std::max(0.f,jet.pressure-jet.valve);
+            const float noise=noiseSample(jet.noise);
+            const float rush=jet.rush.process(noise,nitrousRush_)*(.105f*jet.valve+.082f*vent);
+            const float spray=jet.spray.process(noise,nitrousSpray_)*
+                (.065f*jet.valve+.155f*opening+.105f*vent);
+            smooth(jet.gain,target.nitrous,nitrousValve_);
+            add(output,jet.tone.process(rush+spray,target.nitrousFilter),jet.gain);
         }
         for (unsigned j=0;j<tireCount;++j) {
             const auto active=tires[j];

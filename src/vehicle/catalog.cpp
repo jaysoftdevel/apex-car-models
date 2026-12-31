@@ -4,6 +4,7 @@
 #include "vehicle/imported_catalog.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <istream>
 #include <ostream>
@@ -492,10 +493,27 @@ CarSpec withMeasuredAerodynamics(CarSpec spec,std::string_view model) {
     return spec;
 }
 
+Color playerPaint(std::string_view hex) {
+    if (hex.empty()) return jetBlack;
+    if (hex.size()!=7 || hex.front()!='#') throw std::invalid_argument("Invalid default body paint");
+    unsigned rgb{};
+    const auto end=hex.data()+hex.size();
+    const auto result=std::from_chars(hex.data()+1,end,rgb,16);
+    if (result.ec!=std::errc{} || result.ptr!=end) throw std::invalid_argument("Invalid default body paint");
+    // Sidecars use sRGB. Convert once, before the renderer packs its own
+    // sqrt-linear pigment reference and target for imported surfaces.
+    const auto linear=[](unsigned channel) {
+        const float x=float(channel&255u)/255.f;
+        return x<=.04045f?x/12.92f:std::pow((x+.055f)/1.055f,2.4f);
+    };
+    return {linear(rgb>>16u),linear(rgb>>8u),linear(rgb),1.f};
+}
+
 void applyPlayerStats(CarSpec& spec,const glb::CarStats& stats) {
     // Use the same values for the simulation, garage, race ratings and audio.
     // Wheels, model-space dimensions and aero surfaces still come from the GLB.
     spec.stats=&stats;
+    spec.defaultPaint=playerPaint(stats.defaultColor);
     spec.drivetrain=stats.label;
     spec.description=stats.label;
     spec.brakeTorque*=stats.massKg/spec.mass;

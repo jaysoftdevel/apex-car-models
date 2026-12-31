@@ -133,6 +133,7 @@ struct FactoryHardware {
     float speedLimit{}; // Metres per second, zero where the stock limit is not modeled.
     float superchargerBoostBar{}; // Rated stock torque and power already include this boost.
 };
+inline constexpr Color jetBlack{.006f,.007f,.009f,1.f};
 struct CarSpec {
     std::string_view name, category, drivetrain, description, reference;
     Color color;
@@ -154,6 +155,8 @@ struct CarSpec {
     // Points into the generated, immutable per-player catalogue. Traffic and
     // historical save slots can still rely on the built-in calibrations.
     const glb::CarStats* stats=nullptr;
+    // Keep the factory livery above available independently of a JSON respray.
+    Color defaultPaint=jetBlack;
     constexpr float operatingMass(float energy) const { return mass+(electric?0.f:energy*.745f); }
     // Long-wheelbase rigids need extra articulation over crests and on bank transitions.
     constexpr float bumpTravel() const { return wheelbase>5.f?.21f:.135f; }

@@ -594,7 +594,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
     if (requestedLook.drawInCamera) model_.requestTextures(textureEdge,distance*(priority?.30f:1.f));
     auto look=requestedLook;
     look.style.paint=vehiclePaint(look.style.paint,look.npc);
-    look.paint=paintColor(look.style.paint,look.paint);
+    look.paint=paintColor(look.style.paint,look.paint,car.defaultPaint);
     const auto chassis=pose*rf::compose({0,0,-car.massCenter()});
     unsigned lod=vehicleLod(distance,priority,detail);
     if (lod==0u && !profile.deferred.empty()) {
@@ -822,7 +822,7 @@ void VehicleArt::park(float distance,const VehicleLook& look,float rideOffset,un
 
 void VehicleArt::fragment(const Mat4& pose,CrashPart panel,V3 pivot,std::span<const PanelScar> scars,Color paint,
                           const BodyStyle& style,uint64_t id) {
-    const VehicleLook look{paintColor(style.paint,paint),style};
+    const VehicleLook look{paintColor(style.paint,paint,carSpec(car_).defaultPaint),style};
     const bool wheel=(crashPart(panel)&wheelCrashParts)!=0;
     if (wheel) scars={};
     SurfaceMarks storage;

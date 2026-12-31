@@ -40,11 +40,16 @@ struct EngineVoicing {
 // Derived once from the same model data that drives the torque curve.
 // firingOrder in EngineVoicing is the count of exhaust pulses per 720°.
 struct ExhaustResonance { float a{},b{},drive{}; };
+enum class PipeLayout { Single, Dual, H, X };
 struct EngineSynthesis {
     bool active{},electric{},rotary{},twinTurbo{},fourBanks{};
     float idle{},redline{},valveFlow{},specificOutput{},turboBar{};
     float compressorRatio=.215f,chargerGain=1.f;
-    std::array<ExhaustResonance,2> modes{};
+    PipeLayout pipes=PipeLayout::Single;
+    float pipeLengthMm=2300.f,pipeDiameterMm=58.f,headerSpreadMm=150.f,muffling=.5f,overrun=.25f;
+    // Prepared on the control thread. All delays are fractional output frames.
+    float spreadFrames{},scatterFrames{},bankOffset{},bankBias{},decay{},rise{},dc{},edge{},airScale{};
+    std::array<ExhaustResonance,5> modes{};
     ExhaustResonance knock{};
 };
 struct EngineAudioProfile {
@@ -134,6 +139,8 @@ struct VehicleMixState {
     std::array<TireMixState,vehicleAudioWheels> tires{};
     std::array<StereoGain,roadLayerCount> road{};
     StereoGain engine,scrape,induction,charger,bypass;
+    StereoGain nitrous;
+    float injection{},nitrousFilter{};
     float rpm{},power{},filter{},warmth{},bass{},doppler=1.f,roadPitch=1.f;
     float roadCutoff=1.f;
     float intakeAir{},chargerHz{},idlePulse{},idleBody{};
@@ -209,7 +216,20 @@ private:
         float roadCutoff=1.f;
         float intakeAir{},chargerPhase{},chargerHz{},airSlow{},airFast{},combustionDrift{},idlePulse{},idleBody{};
         float neutral{},neutralAlpha{},release{},damage{};
-        float pulseGain=1.f,previousPulse{},pulseTarget=1.f;
+        struct ExhaustVoice {
+            // Queue individual port arrivals. Even the longest unequal header
+            // plus combustion scatter fits at 192 kHz. No per-event allocations.
+            std::array<float,1024> arrivals{};
+            unsigned cursor{};
+            float previous=1.f,slow{},fast{},dc{},flutter{},overrun{};
+            bool primed{};
+            void emit(float delay,float energy) noexcept {
+                const auto frames=unsigned(delay);
+                const float end=energy*(delay-float(frames));
+                arrivals[(cursor+frames)&1023u]+=energy-end;
+                arrivals[(cursor+frames+1u)&1023u]+=end;
+            }
+        } pulse;
         struct Resonator {
             float x1{},x2{},y1{},y2{};
             float process(float x,ExhaustResonance c) noexcept {
@@ -221,8 +241,15 @@ private:
                 return y;
             }
         };
-        std::array<Resonator,2> tract{};
+        std::array<Resonator,5> tract{};
         Resonator knock{};
+        struct NitrousVoice {
+            StereoGain gain;
+            Resonator rush,spray;
+            jsd::audio::OnePole tone,body;
+            float valve{},pressure{};
+            std::uint32_t noise=1u;
+        } nitrous;
         std::uint32_t noise=1u;
         float blendPower{},blendGain=1.f,blendTarget=1.f;
         unsigned bandFrames{},bandCount{};
@@ -275,6 +302,7 @@ private:
     void play(Event) noexcept;
     void resetVoice(VehicleVoice&,const VehicleMixState&,unsigned index) noexcept;
     void updateEngineBands(VehicleVoice&,std::span<const EngineLoop>) const noexcept;
+    float exhaustSound(VehicleVoice&,const EngineAudioProfile&,double step,float air) const noexcept;
     void mixVehicle(VehicleVoice&,const VehicleMixState&,std::span<float>) noexcept;
     void mixHits(std::span<float>) noexcept;
     void mixWall(std::span<float>) noexcept;
@@ -311,6 +339,8 @@ private:
     float inverseRate_{},smoothGain_{},smoothPitch_{},smoothLoad_{},smoothPower_{},bodyCutoff_{};
     float bassLowCutoff_{},bassSubCutoff_{};
     float airSlow_{},airFast_{},combustionDrift_{};
+    ExhaustResonance nitrousRush_{},nitrousSpray_{};
+    float nitrousValve_{},nitrousLine_{};
     std::vector<StereoGain> acousticHistory_;
     std::array<unsigned,4> acousticDelays_{};
     std::size_t acousticCursor_{},acousticHistoryCount_{};

@@ -173,7 +173,7 @@ public:
         submit(Trim,atEye*rf::compose({-eye.x,0,0},{},{span,1,1}),trim);
         if (!look.damage || !look.damage->missing(CrashPart::Hood)) {
             auto paint=trim;
-            vehicle_material::installedPaint(paint,paintColor(look.style.paint,look.paint),look.style,
+            vehicle_material::installedPaint(paint,paintColor(look.style.paint,look.paint,spec.defaultPaint),look.style,
                 CrashPart::Hood,look.wetness,look.dirt);
             paint.probeReflectionsOnly=!glossyPaint(look.style.paint) ||
                 renderer_.settings().effective.reflections<gfx::Quality::Medium;
