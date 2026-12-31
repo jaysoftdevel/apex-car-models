@@ -40,7 +40,7 @@ public:
     bool hasAuthoredLights() const { return rig_.authored(); }
     void drawAuthoredLights(const Mat4&,VehicleLampState,uint64_t instance,
                             float rearFade=1.f,float frontFade=1.f,float rearReach=0.f,
-                            float beamScattering=0.f,float trafficBeamLimit=0.f) const;
+                            float beamScattering=0.f) const;
     const gfx::Light& rearBank(unsigned bank,VehicleLampState state) const { return rig_.rearBank(bank,state); }
     CarClass model() const { return car_; }
     const VehicleFitment& fitment() const { return fitment_; }
@@ -78,25 +78,13 @@ private:
         gfx::MeshId inspectionMesh{};
         CrashPart panel=CrashPart::Count;
         int corner=-1;
-        bool rotates{},identity{};
+        bool rotates{};
         int speedPlace=-1;
         unsigned speedSegment{};
         uint32_t id{};
         std::optional<unsigned> damageSpace;
         vehicle_material::OpticalSurface optics=vehicle_material::OpticalSurface::Solid;
     };
-    // Only model-space data is reusable. The draw-local GPU IDs below are
-    // reset for each instance, even when two cars have identical damage.
-    struct ProjectedSkin {
-        decltype(Damage::scars) scars{};
-        std::array<gfx::SurfaceMark,std::tuple_size_v<decltype(Damage::scars)>> marks{};
-        std::size_t count{},used{};
-        bool matches(std::span<const PanelScar>) const;
-        std::span<const gfx::SurfaceMark> project(std::span<const PanelScar>,const VehicleFitment&,const CarSpec&);
-    } skin_;
-    std::vector<gfx::SurfaceDamageId> exteriorScratch_,interiorScratch_;
-    static std::span<const Part> takePrimitive(std::span<const Part>&);
-    void submitPrimitive(gfx::Draw&,std::span<const Part>,uint64_t objectId);
     gfx::Material finish(const Part&,const VehicleLook&,float lampOutput=1.f) const;
     gfx::SurfaceDamageId damageMarks(std::span<const gfx::SurfaceMark>,unsigned space) const;
     gfx::SurfaceDamageId partMarks(const Part&,std::span<const gfx::SurfaceMark>,std::span<gfx::SurfaceDamageId>) const;
