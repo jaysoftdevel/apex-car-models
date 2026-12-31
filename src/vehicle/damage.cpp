@@ -234,8 +234,17 @@ Impact Vehicle::collide(const jsd::BodyState& before,V3 point,V3 inwardNormal,fl
     const float failure=severity+overload+std::min(.34f,fatigue*2.7f)*rf::clamp(severity*4.f);
     damage.body=rf::clamp(damage.body+loss*.87f);
     damage.aero=rf::clamp(damage.aero+loss*(front||rear?1.36f:.55f));
-    const bool engineEnd=front;
-    const float engineExposure=vertical?.14f:engineEnd?rf::mix(.55f,1.42f,axial):front||rear?.44f:.32f;
+    // Keep the original nose exposure for unconfigured cars. A rear-mounted
+    // motor takes the direct hit at the tail. A mid-mounted one is especially
+    // vulnerable to side impacts just behind the cabin.
+    const auto location=car.stats?car.stats->position:std::string_view{"front"};
+    const bool engineEnd=location=="dual"?(front || rear):location=="rear"?rear:location=="front" && front;
+    float engineExposure=vertical?.14f:engineEnd?rf::mix(.55f,1.42f,axial):front||rear?.44f:.32f;
+    if (!vertical && location=="mid") {
+        const float distance=std::abs(station/car.length+.17f);
+        const float direct=1.f-smoothStep(.10f,.44f,distance);
+        engineExposure=rf::mix(engineExposure,1.25f,direct);
+    }
     damage.engine=rf::clamp(damage.engine+loss*engineExposure);
     const bool wheelStrike=std::abs(local.x)>car.width*.31f && height<car.radius(frontAxle)*1.67f &&
         fromHub<car.radius(frontAxle)*1.37f;

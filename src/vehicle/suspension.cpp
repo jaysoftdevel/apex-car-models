@@ -112,6 +112,7 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
     const V3 side=axis(basis,{1,0,0});
     rideDelta_={};
     const float curvature=std::tan(steering)/s.wheelbase;
+    const float toe=steeringBias();
     const float contactResponse=rf::dampingWeight(19.f,dt);
     for (unsigned i=0;i<wheels.size();++i) {
         auto& wheel=wheels[i];
@@ -129,7 +130,7 @@ void Vehicle::suspension(jsd::PhysicsWorld& world,const TerrainSurface& track,fl
         const float maxLength=staticLength+s.reboundTravel();
         const auto mount=localWheel(i);
         wheel.mount=rf::transformPoint(basis,mount);
-        wheel.steer=front?std::atan2(s.wheelbase*curvature,1.f-curvature*mount.x)+damage.alignment*(i==0?.080f:.046f):0.f;
+        wheel.steer=front?std::atan2(s.wheelbase*curvature,1.f-curvature*mount.x)+toe*(i==0?1.27f:.73f):0.f;
         if (missingWheel(i)) {
             wheel.grounded=false;
             wheel.contactBlend=0.f;

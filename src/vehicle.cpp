@@ -10,6 +10,17 @@ using namespace vehicle_detail;
 
 namespace {
 float highwaySteering(float speed) { return smoothStep(27.f,44.f,speed); }
+
+// Keep the rack usable on a damaged car, even while the engine is out.
+// The tire model separately handles contact forces, grip and lost wheels.
+float steeringImpairment(const Damage& damage) {
+    const float front=std::max(damage.tires[0],damage.tires[1]);
+    const float rear=std::max(damage.tires[2],damage.tires[3]);
+    const float corner=(damage.detached&wheelCrashParts)?.19f:0.f;
+    return rf::clamp(.36f*damage.body+.32f*std::abs(damage.alignment)+.16f*damage.engine+
+                     .22f*front+.07f*rear+.08f*damage.aero+corner);
+}
+float lockFraction(float impairment) { return 1.f-.49f*impairment; }
 }
 
 float steeringFromStick(float stick) {
@@ -106,6 +117,12 @@ float Vehicle::longitudinalSpeed() const { return rf::dot(state.velocity,axis(rf
 float Vehicle::steerRange() const {
     return steeringLimit(std::hypot(state.velocity.x,state.velocity.z));
 }
+float Vehicle::steeringBias() const {
+    // At highway speeds a fixed alignment error can exceed the entire
+    // available steering range. Leave room to correct it in either direction.
+    if (damage.alignment==0.f) return 0.f;
+    return rf::clamp(damage.alignment,-1.f,1.f)*std::min(.063f,.32f*steerRange());
+}
 float Vehicle::steeringLimit(float speedMps) const {
     const float absoluteSpeed=std::abs(speedMps);
     const auto& s=spec();
@@ -122,17 +139,30 @@ float Vehicle::steeringLimit(float speedMps) const {
     const float movingBlend=1.f/(1.f+square*square);
     // Retain more of the mechanical lock below city speeds without changing highway response.
     const float parkingAssist=.77f*(1.f-smoothStep(4.2f,14.8f,absoluteSpeed));
-    return rf::mix(limit,rackLock,rf::mix(movingBlend,1.f,parkingAssist));
+    return rf::mix(limit,rackLock,rf::mix(movingBlend,1.f,parkingAssist))*lockFraction(steeringImpairment(damage));
 }
-float Vehicle::healthPower() const { return rf::clamp(1.f-damage.engine*.91f-damage.body*.13f,.08f,1.f); }
+float Vehicle::engineDistress() const {
+    if (damage.wrecked()) return 1.f;
+    // A crushed chassis also impairs the engine's cooling and mountings.
+    // Blend toward shutdown near structural failure, even with an intact motor.
+    const float motor=rf::clamp(damage.engine/.98f);
+    const float crush=rf::clamp(damage.body/.995f);
+    const float structure=std::max(crush*(.12f+.26f*crush),smoothStep(.80f,1.f,crush));
+    return motor+(1.f-motor)*structure;
+}
+float Vehicle::healthPower() const {
+    const float distress=engineDistress();
+    return (1.f-distress)*(1.f+.18f*distress);
+}
 float Vehicle::engineLoad() const {
     const float ratio=driveRatio();
     return ratio==0.f?0.f:rf::clamp(motorTorque_/(ratio*.88f*setup.torque),-1.f,1.f);
 }
 float Damage::condition() const {
-    if (body>=.995f || engine>=.98f) return 0.f;
+    if (wrecked()) return 0.f;
     const float tire=*std::max_element(tires.begin(),tires.end());
-    return rf::clamp(1.f-std::max({body,engine,aero*.74f,tire*.62f}));
+    const float axle=(detached&wheelCrashParts)?.90f:.70f*std::abs(alignment);
+    return rf::clamp(1.f-std::max({body,engine,aero*.74f,tire*.62f,axle}));
 }
 float Vehicle::condition() const { return damage.condition(); }
 float Vehicle::driveRatio() const {
@@ -329,7 +359,8 @@ void Vehicle::drivetrain(const Control& input,float dt) {
         const float boostRpm=factoryBoost>0.f?flatTorque:s.powerRpm;
         const float compressorSpeed=rf::mix(.54f,1.f,smoothStep(s.idle,boostRpm,rpm));
         const float target=shiftTimer>0.f || disabled()?0.f:
-            setup.superchargerBoostBar*compressorSpeed*smoothStep(.10f,.88f,throttle)*limiter;
+            setup.superchargerBoostBar*compressorSpeed*smoothStep(.10f,.88f,throttle)*limiter*
+            (1.f-.60f*engineDistress());
         superchargerPressureBar=rf::mix(superchargerPressureBar,target,
             rf::dampingWeight(target<superchargerPressureBar?30.f:13.f,dt));
     }
@@ -352,7 +383,10 @@ void Vehicle::apply(jsd::PhysicsWorld& world,const TerrainSurface& track,const C
     speed=rf::length(state.velocity);
     const bool shiftingDirection=(input.reverse && gear>=0) || (!input.reverse && gear<0);
     const float throttleDemand=shiftingDirection||disabled()?0.f:input.throttle;
-    throttle=rf::mix(throttle,throttleDemand,rf::dampingWeight(throttleDemand<throttle?15.f:10.2f,dt));
+    // Losing power slows pedal pickup. Lift-off and both brake circuits
+    // retain their normal response so the driver can still stop and recover.
+    const float pickup=10.2f*(1.f-.62f*engineDistress());
+    throttle=rf::mix(throttle,throttleDemand,rf::dampingWeight(throttleDemand<throttle?15.f:pickup,dt));
     const float brakeDemand=rf::clamp(std::max(input.brake,shiftingDirection?input.throttle:0.f));
     const float brakeResponse=rf::mix(8.8f,23.f,smoothStep(.42f,.95f,brakeDemand));
     brake=rf::mix(brake,brakeDemand,rf::dampingWeight(brakeResponse*2.f,dt));
@@ -433,7 +467,7 @@ float Vehicle::controlSteering(const Control& input,V3 forward,V3 side,V3 up,flo
     const float pedal=rf::clamp(input.throttle);
     if (hasNitrous() && nitrousKg>0.f && !disabled()) {
         const float request=rf::clamp(input.overdrive)*contact*smoothStep(.09f,.37f,pedal)*
-            (1.f-smoothStep(.15f,.61f,brake));
+            (1.f-smoothStep(.15f,.61f,brake))*(1.f-smoothStep(.56f,.90f,engineDistress()));
         overdrive=approach(overdrive,request,request>overdrive?4.8f:7.5f,dt);
     } else {
         overdrive=0.f;
@@ -521,10 +555,12 @@ float Vehicle::controlSteering(const Control& input,V3 forward,V3 side,V3 up,flo
         }
     }
     const float trim=neutralTrim+rf::clamp(-excess*.127f,-.115f,.115f)*flowControl*assistance*(1.f-.28f*counter);
-    const float envelope=std::min(s.steeringLockDegrees*rf::pi/180.f,base+std::abs(alignment+trim)+extra);
+    const float impairment=steeringImpairment(damage);
+    const float physicalLock=s.steeringLockDegrees*rf::pi/180.f*lockFraction(impairment);
+    const float envelope=std::min(physicalLock,base+std::abs(alignment+trim)+extra);
     const float requested=rf::clamp(nominal+alignment+trim+std::copysign(extra,steerInput),-envelope,envelope);
     const float centreResponse=(1.f-driftInput)*(1.f-largeSlide)*rf::mix(20.f,15.f,highSpeed);
-    const float response=rf::mix(36.f,14.5f,highSpeed)+slide*contact*10.8f+centreResponse;
+    const float response=rf::mix(36.f,14.5f,highSpeed)*(1.f-.56f*impairment)+slide*contact*10.8f+centreResponse;
     steering=rf::clamp(rf::mix(steering,requested,rf::dampingWeight(response,dt)),-envelope,envelope);
     if (std::abs(requested-steering)<.00008f) steering=requested;
 

@@ -757,8 +757,15 @@ void VehicleAudio::setSampleRate(unsigned rate) {
         const float volume=ease(.20f,.90f,chamber);
         synth.modes[0]=bandpass(rf::mix(285.f,118.f,volume),2.1f);
         synth.modes[1]=bandpass(rf::mix(870.f,1580.f,synth.valveFlow)-235.f*volume,2.7f);
+        // An impact excites a short metallic ring, lower for larger chambers.
+        // Match the impulse peak across output rates rather than its DC gain.
+        synth.knock=bandpass(synth.rotary?2470.f:rf::mix(2210.f,1380.f,volume),12.f);
+        synth.knock.drive=.36f;
     }
-    for (auto& voice:voices_) voice.tract={};
+    for (auto& voice:voices_) {
+        voice.tract={};
+        voice.knock={};
+    }
     bodyCutoff_=jsd::audio::OnePole::coefficient(295.f,rate);
     bassLowCutoff_=jsd::audio::OnePole::coefficient(195.f,rate);
     bassSubCutoff_=jsd::audio::OnePole::coefficient(27.f,rate);
@@ -895,7 +902,12 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
         const float gain=car.electric?ease(90.f,1000.f,target.rpm)*rf::mix(.14f+.31f*overrun,.66f,power):drivingGain;
         const float blocked=unit(car.occlusion);
         const float transmission=1.f-.54f*blocked;
-        const float amount=audibleRange*unit(car.engineGain)*(i?.51f:1.f)*gain*(cabin?.84f:1.f)*voicing.gain*transmission;
+        // Apply the same mechanical losses to gameplay and offline audition.
+        // Never leak induction noise from a disabled car or affect tyre sounds.
+        target.damage=unit(car.damage);
+        const float engineGain=unit(car.engineGain)*(1.f-.30f*target.damage);
+        const float intakeGain=engineGain*(1.f-.47f*target.damage);
+        const float amount=audibleRange*engineGain*(i?.51f:1.f)*gain*(cabin?.84f:1.f)*voicing.gain*transmission;
         target.engine=spatial(cabin?rf::V3{}:relative,right,i?20.f:29.f,amount);
         const float exhaustSpeed=ease(idleRpm*1.35f,idleRpm+4300.f,target.rpm);
         const float closedExhaust=1550.f+930.f*exhaustSpeed+2400.f*overrun+650.f*engineBraking;
@@ -903,13 +915,13 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
         const float drivingCutoff=rf::mix(closedExhaust,openExhaust,.09f+.91f*power)*voicing.brightness;
         const float exhaustCutoff=neutralIdle>0.f?rf::mix(drivingCutoff,neutralExhaustCutoff(voicing),neutralIdle):
             drivingCutoff;
-        const float cutoff=exhaustCutoff*(cabin?(car.electric?.73f:.55f):1.f)*(1.f-.24f*unit(car.damage));
+        const float cutoff=exhaustCutoff*(cabin?(car.electric?.73f:.55f):1.f)*(1.f-.24f*target.damage);
         const float distanceFilter=(i?1.f-ease(21.f,145.f,distance)*.73f:1.f)*(1.f-.66f*blocked);
         target.filter=jsd::audio::OnePole::coefficient(cutoff*distanceFilter,rate_);
         if (profile && !profile->neutral.pcm.samples.empty()) {
             target.neutral=neutralIdle;
             target.neutralFilter=jsd::audio::OnePole::coefficient(
-                (cabin?3700.f:10500.f)*distanceFilter*(1.f-.24f*unit(car.damage)),rate_);
+                (cabin?3700.f:10500.f)*distanceFilter*(1.f-.24f*target.damage),rate_);
         }
         target.warmth=car.electric?.015f:rf::mix(.14f,.22f,power)*(cabin?1.24f:1.f)*voicing.body;
         if (!car.electric) {
@@ -931,7 +943,7 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
             // intake rush. Publish only continuous controls to the audio thread.
             const float jet=unit(car.injection);
             target.intakeAir=rf::mix(rf::mix(.17f,.80f,boost),.93f,jet);
-            target.induction=spatial(inductionRelative,right,14.f,detail*audibleRange*unit(car.engineGain)*
+            target.induction=spatial(inductionRelative,right,14.f,detail*audibleRange*intakeGain*
                 breath*(.35f+.65f*power)*(1.f-.65f*shift)*(voicing.intake+.081f*jet)*(cabin?1.10f:1.f)*transmission);
         }
         const auto synth=profile?profile->synth:EngineSynthesis{};
@@ -944,7 +956,7 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
             const float falling=unit((previousCharge-charge)/std::max(.018f,dt*5.2f));
             control.bypass=std::max(control.bypass*pedalMemory,falling*ease(.20f,.85f,previousCharge));
             control.pressureBar=pressure;
-            const float chargerGain=detail*audibleRange*unit(car.engineGain)*transmission;
+            const float chargerGain=detail*audibleRange*intakeGain*transmission;
             const float drive=ease(idleRpm*1.04f,idleRpm+1700.f,target.rpm);
             const float whine=std::sqrt(charge)*ease(.035f,.25f,charge)*(.40f+.60f*drive)*(1.f-.48f*shift);
             // Keep the compressor behind the exhaust while preserving pressure changes and shift vents.
@@ -954,11 +966,11 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
         } else if (synth.turboBar>0.f && !car.electric) {
             // Turbine speed follows exhaust energy with inertia. The diverter
             // opens on a pedal lift and between gears while the shaft spins down.
-            const float requested=boost*(1.f-cut);
+            const float requested=boost*(1.f-cut)*(1.f-.37f*target.damage);
             const float time=requested>control.spool?(synth.twinTurbo?.115f:.155f):.29f;
             smooth(control.spool,requested,1.f-std::exp(-dt/time));
             const float bleed=std::max(0.f,control.spool-requested);
-            const float amountAir=detail*audibleRange*unit(car.engineGain)*transmission*
+            const float amountAir=detail*audibleRange*intakeGain*transmission*
                 (cabin?.64f:1.f)*std::min(1.8f,synth.turboBar);
             target.chargerInstalled=true;
             target.charger=spatial(inductionRelative,right,16.f,amountAir*.049f*control.spool);
@@ -972,7 +984,7 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
             target.release=lift*detail*ease(idleRpm*1.6f,idleRpm*3.2f,target.rpm);
         if (!car.electric && detail>audible && profile && control.liftArmed) {
             const auto& release=profile->lift;
-            const float burst=lift*detail*unit(car.engineGain)*transmission;
+            const float burst=lift*detail*engineGain*transmission;
             if (!release.pcm.samples.empty() && burst>.20f && target.rpm>idleRpm*1.75f &&
                 control.liftCooldown<=0.f) {
                 const float pitch=rf::clamp(target.rpm/release.baseRpm,.78f,1.32f);
@@ -1203,6 +1215,7 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
     const bool live=target.profile==voice.profile;
     const float rpmTarget=live?target.rpm:voice.rpm;
     const float powerTarget=live?target.power:voice.power;
+    const float damageTarget=live?target.damage:voice.damage;
     const float filterTarget=live?target.filter:voice.alpha;
     const float warmthTarget=live?target.warmth:voice.warmth;
     const float bassTarget=live?target.bass:voice.bass;
@@ -1222,6 +1235,9 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
         voice.engineGain={};
         voice.filter={};
         voice.tract={};
+        voice.knock={};
+        voice.damage=0.f;
+        voice.pulseGain=voice.pulseTarget=1.f;
         voice.release=0.f;
         voice.bassLow=voice.bassSub={};
         voice.bass=0.f;
@@ -1306,8 +1322,19 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
             float sample=0.f;
             if (runningEngine && synthetic) {
                 const float air=voice.airFast-voice.airSlow;
+                smooth(voice.damage,damageTarget,smoothLoad_);
+                if (damageTarget==0.f && voice.damage>0.f && voice.damage<audible) {
+                    voice.damage=0.f;
+                    voice.knock={};
+                }
                 if (profile->synth.electric) {
                     sample=motorSound(waves,profile->synth,voice.cycles,cycleStep,voice.power,air);
+                    if (voice.damage>0.f) {
+                        // A rough bearing adds shaft-order sidebands and scuffing
+                        // under load. A stopped motor remains silent.
+                        const float rub=.5f+.5f*waveSample(waves.sine,voice.cycles*2.);
+                        sample+=voice.damage*rub*((.17f+.13f*voice.power)*air-.48f*sample);
+                    }
                 } else {
                     smooth(voice.idlePulse,idlePulseTarget,smoothLoad_);
                     smooth(voice.release,target.release,smoothGain_);
@@ -1315,8 +1342,24 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
                     // idle. Keep a continuous waveform across callback boundaries.
                     const double turns=voice.cycles*profile->voicing.firingOrder;
                     const float phase=float(turns-std::floor(turns));
-                    if (phase<voice.previousPulse)
-                        voice.pulseTarget=1.f+noiseSample(voice.noise)*(.046f+.12f*voice.idleBody);
+                    float impact=0.f;
+                    if (phase<voice.previousPulse) {
+                        const float scatter=noiseSample(voice.noise);
+                        voice.pulseTarget=1.f+scatter*(.046f+.12f*voice.idleBody);
+                        if (voice.damage>0.f) {
+                            // One weak cylinder per cycle, or the same rotor on
+                            // each shaft revolution. Keep the crank speed intact.
+                            const bool weak=turns<1. || (profile->synth.rotary &&
+                                std::floor(turns)==.5*profile->voicing.firingOrder);
+                            const float severity=ease(.10f,.95f,voice.damage);
+                            const float chance=severity*(weak?.84f:.18f+.15f*voice.power);
+                            const float leak=voice.damage*(weak?.74f:.09f)*(.88f+.12f*scatter);
+                            const float loss=.5f+.5f*scatter<chance?
+                                std::max(leak,.98f*ease(.08f,.65f,voice.damage)):leak;
+                            voice.pulseTarget*=1.f-loss;
+                            impact=voice.damage*(.14f+.26f*voice.power)*(weak?1.f:.46f*loss);
+                        }
+                    }
                     voice.previousPulse=phase;
                     smooth(voice.pulseGain,voice.pulseTarget,airSlow_);
                     const float pulse=voice.pulseGain*(1.f+voice.idlePulse*waveSample(waves.idleCadence,voice.cycles));
@@ -1326,6 +1369,8 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
                     const float pipe=voice.tract[0].process(sample,modes[0]);
                     const float port=voice.tract[1].process(sample,modes[1]);
                     sample=.89f*sample+.29f*pipe+(.22f+.34f*voice.power)*port;
+                    if (voice.damage>0.f)
+                        sample+=voice.knock.process(impact,profile->synth.knock);
                 }
             } else if (runningEngine && w16) {
                 const double phase=voice.cycles+double(voice.combustionDrift)*.038;

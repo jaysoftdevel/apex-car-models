@@ -45,6 +45,7 @@ struct EngineSynthesis {
     float idle{},redline{},valveFlow{},specificOutput{},turboBar{};
     float compressorRatio=.215f,chargerGain=1.f;
     std::array<ExhaustResonance,2> modes{};
+    ExhaustResonance knock{};
 };
 struct EngineAudioProfile {
     std::vector<EngineLoop> layers;
@@ -76,7 +77,7 @@ struct VehicleAudioPhysics {
     bool electric{};
     rf::V3 velocity{};
     int gear=1;
-    float boost{},damage{},superchargerPressureBar{};
+    float boost{},damage{},superchargerPressureBar{}; // damage = normalized engine distress
     std::uint64_t identity{};
     rf::V3 inductionOffset{};
     float superchargerCapacityBar{};
@@ -136,7 +137,7 @@ struct VehicleMixState {
     float rpm{},power{},filter{},warmth{},bass{},doppler=1.f,roadPitch=1.f;
     float roadCutoff=1.f;
     float intakeAir{},chargerHz{},idlePulse{},idleBody{};
-    float neutral{},neutralFilter{},release{};
+    float neutral{},neutralFilter{},release{},damage{};
     unsigned profile=~0u;
     std::uint64_t identity{};
     bool chargerInstalled{};
@@ -207,7 +208,7 @@ private:
         float rpm{},power{},alpha{},warmth{},bass{},doppler=1.f,roadPitch=1.f;
         float roadCutoff=1.f;
         float intakeAir{},chargerPhase{},chargerHz{},airSlow{},airFast{},combustionDrift{},idlePulse{},idleBody{};
-        float neutral{},neutralAlpha{},release{};
+        float neutral{},neutralAlpha{},release{},damage{};
         float pulseGain=1.f,previousPulse{},pulseTarget=1.f;
         struct Resonator {
             float x1{},x2{},y1{},y2{};
@@ -221,6 +222,7 @@ private:
             }
         };
         std::array<Resonator,2> tract{};
+        Resonator knock{};
         std::uint32_t noise=1u;
         float blendPower{},blendGain=1.f,blendTarget=1.f;
         unsigned bandFrames{},bandCount{};

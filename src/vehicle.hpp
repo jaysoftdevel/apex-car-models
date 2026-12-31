@@ -280,6 +280,7 @@ struct PanelScar {
 };
 struct Damage {
     float condition() const;
+    bool wrecked() const { return body>=.995f || engine>=.98f; }
     float body{}, engine{}, aero{}, alignment{};
     std::array<float,4> tires{};
     bool hoodLost{}, wingLost{};
@@ -289,7 +290,7 @@ struct Damage {
     // The driving HUD reports structural and powertrain health. Keep the
     // broader condition() for servicing and tyre wear for its own gauge.
     float bodyEngineIntegrity() const {
-        if (body>=.995f || engine>=.98f) return 0.f;
+        if (wrecked()) return 0.f;
         return rf::clamp(1.f-std::max(body,engine));
     }
     uint32_t missingParts() const {
@@ -352,14 +353,16 @@ public:
     float longitudinalSpeed() const;
     float steerRange() const;
     float steeringLimit(float speedMps) const;
+    float steeringBias() const; // Mean front toe offset in radians, including the speed-dependent limit.
     float integrity() const { return (1.f-damage.body)*100.f; }
     float condition() const;
+    float engineDistress() const; // Normalized mechanical damage shared by drive and sound.
     float healthPower() const;
     float engineLoad() const; // Signed shaft torque normalized to the engine's peak torque.
     bool missingWheel(unsigned i) const {
         return damage.missing(static_cast<CrashPart>(unsigned(CrashPart::LeftFrontWheel)+i));
     }
-    bool disabled() const { return fuel<=.001f || damage.engine>=.98f || damage.body>=.995f; }
+    bool disabled() const { return fuel<=.001f || damage.wrecked(); }
     bool hasNitrous() const { return setup.nitrousCapacity>0.f; }
     float driveRatio() const;
     const CarSpec& spec() const { return carSpec(model); }
