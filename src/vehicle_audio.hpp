@@ -37,12 +37,22 @@ struct EngineVoicing {
     ExhaustLayout layout=ExhaustLayout::Inline;
     float shiftCut=.62f,liftGain=1.f;
 };
+// Derived once from the same model data that drives the torque curve.
+// firingOrder in EngineVoicing is the count of exhaust pulses per 720°.
+struct ExhaustResonance { float a{},b{},drive{}; };
+struct EngineSynthesis {
+    bool active{},electric{},rotary{},twinTurbo{},fourBanks{};
+    float idle{},redline{},valveFlow{},specificOutput{},turboBar{};
+    float compressorRatio=.215f,chargerGain=1.f;
+    std::array<ExhaustResonance,2> modes{};
+};
 struct EngineAudioProfile {
     std::vector<EngineLoop> layers;
     EngineLoop lift;
     bool w16{};
     EngineVoicing voicing;
     EngineLoop neutral;
+    EngineSynthesis synth{};
 };
 EngineAudioProfile loadEngineAudioProfile(const std::filesystem::path& directory);
 EngineAudioProfile loadCarEngineAudioProfile(const std::filesystem::path& engines,CarClass);
@@ -126,7 +136,7 @@ struct VehicleMixState {
     float rpm{},power{},filter{},warmth{},bass{},doppler=1.f,roadPitch=1.f;
     float roadCutoff=1.f;
     float intakeAir{},chargerHz{},idlePulse{},idleBody{};
-    float neutral{},neutralFilter{};
+    float neutral{},neutralFilter{},release{};
     unsigned profile=~0u;
     std::uint64_t identity{};
     bool chargerInstalled{};
@@ -197,7 +207,20 @@ private:
         float rpm{},power{},alpha{},warmth{},bass{},doppler=1.f,roadPitch=1.f;
         float roadCutoff=1.f;
         float intakeAir{},chargerPhase{},chargerHz{},airSlow{},airFast{},combustionDrift{},idlePulse{},idleBody{};
-        float neutral{},neutralAlpha{};
+        float neutral{},neutralAlpha{},release{};
+        float pulseGain=1.f,previousPulse{},pulseTarget=1.f;
+        struct Resonator {
+            float x1{},x2{},y1{},y2{};
+            float process(float x,ExhaustResonance c) noexcept {
+                const float y=c.drive*(x-x2)+c.a*y1+c.b*y2;
+                x2=x1;
+                x1=x;
+                y2=y1;
+                y1=y;
+                return y;
+            }
+        };
+        std::array<Resonator,2> tract{};
         std::uint32_t noise=1u;
         float blendPower{},blendGain=1.f,blendTarget=1.f;
         unsigned bandFrames{},bandCount{};
@@ -206,8 +229,9 @@ private:
         std::uint64_t identity{};
     };
     struct EngineControls {
-        float peakThrottle{},liftCooldown{},pressureBar{},bypass{};
+        float peakThrottle{},liftCooldown{},pressureBar{},bypass{},spool{};
         bool liftArmed{};
+        unsigned profile=~0u;
         std::uint64_t identity{};
     };
     struct HitVoice {

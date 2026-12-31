@@ -491,6 +491,44 @@ CarSpec withMeasuredAerodynamics(CarSpec spec,std::string_view model) {
     spec.dragArea*=rf::clamp(surfaces[AeroBody].area/nominalFrontalArea,.82f,1.20f);
     return spec;
 }
+
+void applyPlayerStats(CarSpec& spec,const glb::CarStats& stats) {
+    // Use the same values for the simulation, garage, race ratings and audio.
+    // Wheels, model-space dimensions and aero surfaces still come from the GLB.
+    spec.stats=&stats;
+    spec.drivetrain=stats.label;
+    spec.description=stats.label;
+    spec.brakeTorque*=stats.massKg/spec.mass;
+    spec.mass=stats.massKg;
+    spec.tank=stats.tank;
+    spec.spring=stats.spring;
+    spec.electric=stats.layout=="electric";
+    spec.turbo=stats.turboBoostBar>0.f;
+    spec.upgrades.superchargerBoostBar=stats.superchargerBoostBar;
+    spec.cylinders=stats.cylinders;
+    spec.torque=stats.torqueNm;
+    spec.torqueRpm=stats.torqueRpm;
+    spec.powerKw=stats.powerKw;
+    spec.powerRpm=stats.powerRpm;
+    spec.idle=stats.idle;
+    spec.redline=stats.redline;
+    spec.frontDrive=stats.frontDrive;
+    spec.frontWeight=stats.frontWeight;
+    spec.finalDrive=stats.finalDrive;
+    spec.reverseRatio=stats.reverseRatio;
+    spec.gears=stats.gears;
+    spec.gearCount=stats.gearCount;
+    spec.shiftSeconds=stats.shiftSeconds;
+}
+
+float rideOffset(const CarSpec& spec,unsigned tier) {
+    if (!spec.stats)
+        return -std::array{0.f,.011f,.022f,.033f}[tier]*rf::clamp(spec.aero.floorClearance/.13f,.38f,1.f);
+    // Preserve floor clearance and the damper's compression stop on both axles.
+    const float shortest=spec.ride+wheelMountHeight-std::max(spec.radius(true),spec.radius(false));
+    const float available=std::max(0.f,std::min(spec.aero.floorClearance-.040f,shortest-.039f));
+    return -std::min(available,spec.stats->loweringMm[tier]*.001f);
+}
 }
 
 const CarSpec& carSpec(CarClass car) {
@@ -525,6 +563,9 @@ const CarSpec& carSpec(CarClass car) {
             spec.mass=row.massKg>0.f?row.massKg:spec.mass*weight;
             spec.spring*=weight;
             spec.brakeTorque*=weight;
+            // A geometry donor's electronic governor belongs to its original
+            // drivetrain. Calibrated imports use their own gearing and redline.
+            if (glb::statsFor(slot)) spec.upgrades.speedLimit=0.f;
             spec.name=row.name;
             spec.selectorName=row.selector;
             if (row.publicTransport) spec.steeringLockDegrees=45.f; // Rigid low-floor bus rack
@@ -551,12 +592,17 @@ const CarSpec& carSpec(CarClass car) {
         }
         for (unsigned i=firstTrafficVariant;i<firstNpc;++i)
             result[i]=withMeasuredAerodynamics(result[i],trafficBodies[i-firstTrafficVariant].asset);
+        // Apply overrides last so editing a native player never changes NPCs
+        // or other models that happen to use that player as a donor chassis.
+        for (const auto slot:glb::players)
+            if (const auto* stats=glb::statsFor(slot)) applyPlayerStats(result[slot],*stats);
         return result;
     }();
     return fleet.at(unsigned(car));
 }
 CarClass engineCalibration(CarClass model) {
-    // Keep mixer indices independent of GLB slot order, including traffic-only slots.
+    // Players own their sound. Traffic can reuse a donor calibration for their engine type.
+    if (playableCar(model)) return model;
     if (truckSize(model) || publicTransport(model)) return CarClass::Ironwood57;
     if (activeGlbCar(model)) return profileFor(vehicleEntry(model)).base;
     return vehicleCalibrationFamily(model);
@@ -617,7 +663,7 @@ Setup setupFor(const CarSpec& spec,Tune tune) {
         static_cast<UpgradeTier>(brakes),static_cast<UpgradeTier>(tires),
         static_cast<UpgradeTier>(suspension),static_cast<UpgradeTier>(body),
         static_cast<UpgradeTier>(engine),static_cast<UpgradeTier>(gearbox),
-        -std::array{0.f,.011f,.022f,.033f}[suspension]*rf::clamp(spec.aero.floorClearance/.13f,.38f,1.f),
+        rideOffset(spec,suspension),
         std::array{1.f,1.14f,1.28f,1.55f}[brakes],
         spec.electric?0.f:std::array{0.f,.90f,2.30f,3.80f}[tier(UpgradePart::Nitrous)],
         factoryBoost>0.f?factoryBoost:chargerBoost

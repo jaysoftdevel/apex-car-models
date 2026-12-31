@@ -25,6 +25,10 @@ constexpr Kits turboEngine{{
     {"Charge-pipe and ECU kit","Seals the charge tract and recalibrates the factory turbo's boost control."},
     {"Uprated charge cooler","A larger intercooler and revised load map sustain charge density under boost."},
     {"Competition turbo package","A high-flow turbo and strengthened internals raise sustained engine output."}}};
+constexpr Kits rotaryEngine{{
+    {"Rotary induction kit","A freer intake and revised fueling improve rotor filling."},
+    {"Street port package","Reprofiled intake ports and a tuned exhaust improve breathing at speed."},
+    {"Competition rotary package","Race porting, reinforced apex seals and extra oil cooling support sustained high rpm."}}};
 constexpr Kits transmission{{
     {"Short-throw linkage","A refreshed linkage and shorter final drive sharpen road shifts."},
     {"Sport final-drive package","A shorter final drive, new mounts and upgraded synchros speed up shifts."},
@@ -119,6 +123,8 @@ WorkshopKit workshopKit(CarClass model,UpgradePart part,UpgradeTier tier) {
         return bottles[unsigned(tier)];
     }
     if (part==UpgradePart::Supercharger) {
+        if (spec.stats && spec.upgrades.superchargerBoostBar>0.f)
+            return tier==UpgradeTier::Factory?WorkshopKit{"Factory supercharger","The car's rated power includes the installed belt-driven compressor."}:WorkshopKit{};
         if (spec.upgrades.superchargerBoostBar>0.f)
             return tier==UpgradeTier::Factory?WorkshopKit{"Factory twin-screw","Belt-driven and charge-cooled from the factory."}:WorkshopKit{};
         constexpr std::array<WorkshopKit,4> chargers{{
@@ -141,7 +147,9 @@ WorkshopKit workshopKit(CarClass model,UpgradePart part,UpgradeTier tier) {
         {"Sport coilovers","A lower ride height and firmer rates reduce body movement."},
         {"Competition spring package","Shorter track springs offer the firmest rates and smallest floor clearance."}}};
     switch (part) {
-    case UpgradePart::Engine: return (spec.turbo?turboEngine:engine)[stage];
+    case UpgradePart::Engine:
+        if (spec.stats && spec.stats->rotors>0) return rotaryEngine[stage];
+        return (spec.turbo?turboEngine:engine)[stage];
     case UpgradePart::Transmission: return transmission[stage];
     case UpgradePart::Brakes: return brakes[stage];
     case UpgradePart::Tires: return tires[stage];

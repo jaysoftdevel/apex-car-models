@@ -135,7 +135,11 @@ float Damage::condition() const {
     return rf::clamp(1.f-std::max({body,engine,aero*.74f,tire*.62f}));
 }
 float Vehicle::condition() const { return damage.condition(); }
-float Vehicle::driveRatio() const { return (gear<0?-spec().reverseRatio:gear==0?0:spec().gears[unsigned(gear-1)])*setup.finalDrive; }
+float Vehicle::driveRatio() const {
+    const auto& s=spec();
+    const int selected=std::min(gear,s.gearCount);
+    return (selected<0?-s.reverseRatio:selected==0?0.f:s.gears[unsigned(selected-1)])*setup.finalDrive;
+}
 Mat4 Vehicle::pose(float alpha) const {
     return rf::compose(rf::mix(previous.position,state.position,alpha),rf::slerp(previous.rotation,state.rotation,alpha));
 }
@@ -189,6 +193,8 @@ std::array<Wheel,4> Vehicle::renderWheels(float alpha,const Mat4& chassis) const
 }
 void Vehicle::drivetrain(const Control& input,float dt) {
     const auto& s=spec();
+    // A resumed session may predate a change in the model's gear count.
+    gear=std::clamp(gear,-1,s.gearCount);
     nitrousFlow=0.f;
     const float longSpeed=longitudinalSpeed();
     const float frontOmega=(wheels[0].omega+wheels[1].omega)*.5f;
@@ -200,7 +206,8 @@ void Vehicle::drivetrain(const Control& input,float dt) {
         std::max(.08f,driveEngagement);
     const float wheelRadius=rf::mix(s.radius(false),s.radius(true),s.frontDrive);
     const bool stopped=std::hypot(state.velocity.x,state.velocity.z)<1.9f;
-    const float upshiftRpm=s.redline*(throttle>.55f?.925f:.79f);
+    const float fullThrottleShift=s.stats?std::clamp(s.powerRpm*1.04f,.86f*s.redline,.97f*s.redline):.925f*s.redline;
+    const float upshiftRpm=throttle>.55f?fullThrottleShift:.79f*s.redline;
     shiftTimer=std::max(0.f,shiftTimer-dt);
     int selected=gear;
     if (input.reverse && stopped && gear>=0)
@@ -244,10 +251,11 @@ void Vehicle::drivetrain(const Control& input,float dt) {
         rpm=rf::mix(rpm,std::min(shaftSpeed*radToRpm,s.redline*1.04f),1.f-std::exp(-dt*25.f));
         const float limit=gear<0?9.f:s.upgrades.speedLimit;
         const float governor=limit>0.f?1.f-smoothStep(limit-1.6f,limit,std::abs(longSpeed)):1.f;
+        const float limiter=s.stats?1.f-smoothStep(s.redline,s.redline*1.015f,shaftSpeed*radToRpm):1.f;
         const float maxPower=tunedPowerKw(s,setup)*1000.f;
         const float maxTorque=std::min(setup.torque,maxPower/std::max(1.f,shaftSpeed));
         const float available=smoothStep(0.f,s.tank*.034f,fuel);
-        const float motor=disabled()?0.f:maxTorque*throttle*healthPower()*governor*available;
+        const float motor=disabled()?0.f:maxTorque*throttle*healthPower()*governor*limiter*available;
         const auto rollingAxle=[&](unsigned wheel) {
             return std::min(wheels[wheel].brakePressure,wheels[wheel+1].brakePressure);
         };
@@ -285,16 +293,36 @@ void Vehicle::drivetrain(const Control& input,float dt) {
     float flatTorque=s.torqueRpm;
     if (s.turbo) flatTorque=std::min(2150.f,s.torqueRpm*.65f);
     if (factoryBoost>0.f) flatTorque=std::min(2700.f,s.torqueRpm);
+    float pumping=1.f;
+    if (s.stats) {
+        const auto& stats=*s.stats;
+        // A rotor inducts a chamber per shaft revolution. A four-stroke
+        // cylinder inducts once per two revolutions.
+        const float effectiveCc=float(stats.displacementCc)*(stats.rotors>0?2.f:1.f);
+        pumping=std::clamp(.45f+.55f*effectiveCc/3000.f,.55f,1.9f);
+        // Ratings include boost. Change the approach to peak torque only.
+        if (s.turbo) {
+            const float spool=std::clamp(.39f+.18f*stats.turboBoostBar,.40f,.87f);
+            flatTorque=rf::mix(s.idle,s.torqueRpm,spool);
+        } else if (factoryBoost>0.f) {
+            const float airPerRev=2.f*stats.superchargerCc/std::max(1.f,effectiveCc);
+            const float onset=std::clamp(.90f-.32f*airPerRev-.04f*float(stats.superchargerLevel),.25f,.85f);
+            flatTorque=rf::mix(s.idle,s.torqueRpm,onset);
+        }
+    }
     const float buildup=rf::clamp((rpm-s.idle)/std::max(100.f,flatTorque-s.idle));
     float curve=rf::mix(s.turbo?.56f:.60f,1.f,buildup*(2.f-buildup));
     if (rpm>s.torqueRpm)
         curve=rf::mix(1.f,rf::clamp(peakPowerTorque,0.f,1.f),rf::clamp((rpm-s.torqueRpm)/std::max(100.f,s.powerRpm-s.torqueRpm)));
     if (rpm>s.powerRpm)
         curve*=1.f-.13f*rf::clamp((rpm-s.powerRpm)/std::max(100.f,s.redline-s.powerRpm));
+    // Interpolating torque can otherwise exceed the rated power between
+    // the two peaks. Upgrade multipliers and nitrous are applied afterwards.
+    if (s.stats) curve=std::min(curve,peakPowerTorque*s.powerRpm/std::max(1.f,rpm));
     const float speedLimit=s.upgrades.speedLimit*overrun;
     const float speedGovernor=speedLimit>0.f && gear>0?1.f-smoothStep(speedLimit-1.6f*overrun,speedLimit,longSpeed):1.f;
     const float limiter=rf::clamp((redline*1.015f-rpm)/(redline*.045f))*speedGovernor;
-    const float engineBrake=ratio!=0.f && std::abs(longSpeed)>1.4f ? (17.f+30.f*r)*(1.f-throttle) : 0.f;
+    const float engineBrake=ratio!=0.f && std::abs(longSpeed)>1.4f ? pumping*(17.f+30.f*r)*(1.f-throttle) : 0.f;
     nitrousFlow=injection*limiter;
     nitrousKg=std::max(0.f,nitrousKg-nitrousFlow*fullDose);
     if (setup.superchargerBoostBar>0.f) {
@@ -313,7 +341,7 @@ void Vehicle::drivetrain(const Control& input,float dt) {
     motorTorque_=(delivered*shiftCut*ratio-std::copysign(engineBrake*std::abs(ratio),longSpeed))*.88f;
     if (fuel>0) {
         const float watts=delivered*rpm/radToRpm*shiftCut;
-        fuel=std::max(0.f,fuel-(.00048f + watts*1.08e-7f*setup.consumption)*dt);
+        fuel=std::max(0.f,fuel-(.00048f*pumping + watts*1.08e-7f*setup.consumption)*dt);
     }
 }
 void Vehicle::apply(jsd::PhysicsWorld& world,const TerrainSurface& track,const Control& input,float dt,V3 wind) {

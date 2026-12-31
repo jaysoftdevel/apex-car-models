@@ -8,7 +8,9 @@
 #include <frontier/platform.hpp>
 
 #include <algorithm>
+#include <cstring>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
 
 namespace relay {
@@ -123,6 +125,10 @@ std::span<const gfx::SurfaceMark> visualMarks(std::span<const PanelScar> scars,S
                         }
                     }
                 }
+                // A fixed contact wears a finite patch of clearcoat. Keep
+                // the saved endpoints exact and widen only its soft brush
+                // footprint, up to 10 cm each way at full paint loss.
+                radius+=.080f*abrasion*abrasion;
             } else if (!surface) abrasion=0.f;
             if (surface) center=*surface;
         }
@@ -223,6 +229,7 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
         // Every chassis-mounted mesh participates, including the cabin and
         // small instruments. Wheel/brake meshes use their suspended hubs.
         if (part.corner<0) {
+            part.identity=source.transform.m==Mat4::identity().m;
             const auto inverse=rf::inverse(source.transform);
             const auto existing=std::find_if(chassisToPart_.begin(),chassisToPart_.end(),
                 [&](const Mat4& basis) { return basis.m==inverse.m; });
@@ -277,6 +284,41 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
     }
 }
 VehicleArt::~VehicleArt()=default;
+
+bool VehicleArt::ProjectedSkin::matches(std::span<const PanelScar> current) const {
+    // A car can be repaired, hit again or replaced at the same address.
+    // Compare the active records, including direction and abrasion.
+    static_assert(std::is_trivially_copyable_v<PanelScar>);
+    return count==current.size() && (!count || std::memcmp(scars.data(),current.data(),current.size_bytes())==0);
+}
+
+std::span<const gfx::SurfaceMark> VehicleArt::ProjectedSkin::project(std::span<const PanelScar> current,
+                                                                      const VehicleFitment& fit,const CarSpec& car) {
+    if (!matches(current)) {
+        used=visualMarks(current,marks,fit,car).size();
+        std::copy(current.begin(),current.end(),scars.begin());
+        count=current.size();
+    }
+    return std::span(marks).first(used);
+}
+
+// JSD splits a single primitive on upload. Prepare the material, pose and
+// damage once, retaining every submission in order (including glass).
+std::span<const VehicleArt::Part> VehicleArt::takePrimitive(std::span<const Part>& remaining) {
+    std::size_t count=1;
+    while (count<remaining.size() && remaining[count].gpu->continuation) ++count;
+    const auto primitive=remaining.first(count);
+    remaining=remaining.subspan(count);
+    return primitive;
+}
+
+void VehicleArt::submitPrimitive(gfx::Draw& draw,std::span<const Part> primitive,uint64_t objectId) {
+    for (const auto& chunk:primitive) {
+        draw.mesh=chunk.gpu->mesh;
+        draw.objectId=objectId+chunk.id;
+        renderer_.submitGrouped(draw,chunk.inspectionMesh);
+    }
+}
 
 gfx::SurfaceDamageId VehicleArt::damageMarks(std::span<const gfx::SurfaceMark> marks,unsigned space) const {
     if (marks.empty()) return {};
@@ -512,7 +554,8 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
 }
 
 void VehicleArt::drawAuthoredLights(const Mat4& pose,VehicleLampState state,uint64_t instance,
-                                    float rearFade,float frontFade,float rearReach,float beamScattering) const {
+                                    float rearFade,float frontFade,float rearReach,float beamScattering,
+                                    float trafficBeamLimit) const {
     if (!hasAuthoredLights()) return;
     const auto chassis=pose*rf::compose({0,0,-carSpec(car_).massCenter()});
     for (size_t i=0;i<rig_.size();++i) {
@@ -523,6 +566,12 @@ void VehicleArt::drawAuthoredLights(const Mat4& pose,VehicleLampState state,uint
         // volume scattering bleaches the light guides when seen head-on.
         if (light.spotPattern==gfx::SpotPattern::LowBeam || light.spotPattern==gfx::SpotPattern::TrafficLowBeam)
             light.fogScattering=rf::clamp(beamScattering);
+        if (instance && trafficBeamLimit>0.f) {
+            if (light.spotPattern==gfx::SpotPattern::TrafficLowBeam)
+                light.radius=light.radius>0.f?std::min(light.radius,trafficBeamLimit):trafficBeamLimit;
+            light.castShadow=false;
+            light.contactShadowReach=light.fogScattering=0.f;
+        }
         light.shadowId=(1ull<<61)|(instance<<24)|uint64_t(i+1);
         renderer_.light(light);
     }
@@ -563,11 +612,13 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         showStarterBay=((missing&crashPart(CrashPart::Hood)) && view->sees(chassis,hoodOpening,{0,1,0})) ||
             ((missing&crashPart(CrashPart::FrontBumper)) && view->sees(chassis,bumperOpening,{0,0,1}));
     }
-    std::optional<SurfaceMarks> storage;
-    const auto marks=look.damage && look.damage->scarCount?
-        visualMarks(std::span(look.damage->scars).first(look.damage->scarCount),storage.emplace(),fitment_,car):
-        std::span<const gfx::SurfaceMark>{};
-    std::vector<gfx::SurfaceDamageId> marksBySpace(marks.empty()?0u:chassisToPart_.size());
+    std::span<const gfx::SurfaceMark> marks;
+    if (look.damage && look.damage->scarCount) {
+        const auto scars=std::span(look.damage->scars).first(look.damage->scarCount);
+        marks=skin_.project(scars,fitment_,car);
+    }
+    auto& marksBySpace=exteriorScratch_;
+    marksBySpace.assign(marks.empty()?0u:chassisToPart_.size(),gfx::SurfaceDamageId{});
     const auto chassisMarks=damageMarks(marks,0u);
     if (!marks.empty()) marksBySpace[0]=chassisMarks;
 
@@ -580,11 +631,13 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         structure[dents++]=mark;
     }
     const auto interior=std::span(structure).first(dents);
-    std::vector<gfx::SurfaceDamageId> interiorSpaces(dents?chassisToPart_.size():0u);
+    auto& interiorSpaces=interiorScratch_;
+    interiorSpaces.assign(dents?chassisToPart_.size():0u,gfx::SurfaceDamageId{});
 
     std::array<Mat4,4> hubs{},rotating{};
     std::array<bool,4> exposedHubs{};
     std::array<float,4> tireSag{};
+    const auto up=rf::transformVector(pose,{0,1,0});
     for (unsigned i=0;i<4;++i) {
         const auto mount=car.wheelMount(i);
         const float rest=car.ride+wheelMountHeight-car.radius(i<2);
@@ -605,7 +658,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
                 rf::clamp(offset.z*.52f,-.16f,.16f)}*twist;
         }
         tireSag[i]=wheel.deflection;
-        const float cosine=rf::dot(rf::transformVector(pose,{0,1,0}),wheel.normal);
+        const float cosine=rf::dot(up,wheel.normal);
         if (wheel.grounded && cosine>.30f && wheel.normal.y>.34f) {
             // Compress only the display tyre. Lower its hub by the same
             // distance so neither the split LOD nor a crushed wing lifts it.
@@ -655,14 +708,18 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         }
     }
     std::array<float,4> lamps{1.f,1.f,1.f,1.f};
-    if (look.damage) {
+    if (look.damage && (missing || look.damage->scarCount)) {
         for (unsigned i=0;i<lamps.size();++i) lamps[i]=lampOutput(*look.damage,i%2,i<2,lod);
     }
     constexpr std::array<unsigned,10> numeralSegments{0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
     constexpr std::array<unsigned,3> digitPlace{100,10,1};
     const auto speed=unsigned(rf::clamp(look.speed*3.6f+.5f,0.f,999.f));
     std::optional<Mat4> steering;
-    for (const auto& part:lods_[lod]) {
+    const bool glossy=glossyPaint(look.style.paint);
+    std::span<const Part> remaining=lods_[lod];
+    while (!remaining.empty()) {
+        const auto primitive=takePrimitive(remaining);
+        const auto& part=primitive.front();
         if (part.speedPlace>=0) {
             const unsigned place=digitPlace[unsigned(part.speedPlace)];
             if (place>1 && speed<place) continue;
@@ -679,7 +736,6 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         if (panel>=firstLamp && panel<firstLamp+lamps.size()) lamp=lamps[panel-firstLamp];
         if (part.panel==CrashPart::RearDeck) lamp=(lamps[2]+lamps[3])*.5f;
         gfx::Draw draw;
-        draw.mesh=part.gpu->mesh;
         draw.material=finish(part,look,lamp);
         const auto& name=part.gpu->materialName;
         const bool appendage=hero && (group=="wing" || group=="wing_strut" || group.starts_with("mirror"));
@@ -696,7 +752,6 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
             surface.glassReflectance=std::min(.075f,surface.glassReflectance*1.24f);
             surface.grazingOpacity=std::min(.32f,surface.grazingOpacity*1.18f);
         }
-        const bool glossy=glossyPaint(look.style.paint);
         if (screenPaint && ((painted && glossy && surface.clearcoat>.48f && surface.clearcoatRoughness<.36f) ||
             (hero && ((atlas && glossy) || name=="Chrome" || name=="Satin alloy"))))
             surface.probeReflectionsOnly=false;
@@ -705,16 +760,15 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
             draw.material.castLocalShadow=false;
             draw.captureInReflections=false;
         }
-        draw.objectId=objectId+part.id;
         draw.captureInProbes=false;
         draw.drawInCamera=look.drawInCamera;
-        draw.modelMatrix=chassis*part.gpu->transform;
         if (part.corner>=0) {
             const unsigned corner=unsigned(part.corner);
             draw.modelMatrix=part.rotates?rotating[corner]:hubs[corner];
             if (!wheels.empty() && (part.gpu->materialName=="Tire" || part.gpu->materialName=="Tyre"))
                 draw.tireContact={car.radius(corner<2),tireSag[corner]};
-        } else if (group=="steering" && look.steering!=0.f) {
+        } else draw.modelMatrix=part.identity?chassis:chassis*part.gpu->transform;
+        if (group=="steering" && look.steering!=0.f) {
             if (!steering) {
                 const auto rotation=turn({0,0,1},steeringWheelAngle(look.steering));
                 steering=driver_.rim?driver_.rim->fromPlane*rotation*driver_.rim->toPlane:rotation;
@@ -731,7 +785,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         const bool exterior=group=="body" || group=="window_roof" || part.panel!=CrashPart::Count;
         const auto partDamage=exterior?partMarks(part,marks,marksBySpace):partMarks(part,interior,interiorSpaces);
         draw.surfaceDamage={partDamage,partDamage.value!=0u && brittleSurface(draw.material,part.gpu->materialName)};
-        renderer_.submitGrouped(draw,part.inspectionMesh);
+        submitPrimitive(draw,primitive,objectId);
     }
     if (missing && view && look.drawInCamera) {
         if (dents && !interiorSpaces[0].value) interiorSpaces[0]=damageMarks(interior,0u);
@@ -773,29 +827,36 @@ void VehicleArt::fragment(const Mat4& pose,CrashPart panel,V3 pivot,std::span<co
     if (wheel) scars={};
     SurfaceMarks storage;
     const auto marks=visualMarks(scars,storage,fitment_,carSpec(car_));
-    std::vector<gfx::SurfaceDamageId> marksBySpace(marks.empty()?0u:chassisToPart_.size());
+    auto& marksBySpace=exteriorScratch_;
+    marksBySpace.assign(marks.empty()?0u:chassisToPart_.size(),gfx::SurfaceDamageId{});
     const auto chassisMarks=damageMarks(marks,0u);
     if (!marks.empty()) marksBySpace[0]=chassisMarks;
     const auto chassis=wheel?pose:pose*rf::compose(pivot*-1.f);
-    for (const auto& part:lods_[1]) {
+    std::span<const Part> remaining=lods_[1];
+    while (!remaining.empty()) {
+        const auto primitive=takePrimitive(remaining);
+        const auto& part=primitive.front();
         if (part.panel!=panel || (part.corner>=0 && !part.rotates)) continue;
         gfx::Draw draw;
-        draw.mesh=part.gpu->mesh;
         draw.material=finish(part,look,0.f);
-        draw.modelMatrix=wheel?chassis:chassis*part.gpu->transform;
-        draw.objectId=id+part.id;
+        draw.modelMatrix=(wheel || part.identity)?chassis:chassis*part.gpu->transform;
         draw.captureInProbes=false;
         const auto partDamage=partMarks(part,marks,marksBySpace);
         draw.surfaceDamage={partDamage,partDamage.value!=0u && brittleSurface(draw.material,part.gpu->materialName)};
-        renderer_.submitGrouped(draw,part.inspectionMesh);
+        submitPrimitive(draw,primitive,id);
     }
 }
 
 V3 VehicleArt::deformedPoint(const Damage& damage,V3 point) const {
     if (!damage.scarCount) return point;
-    SurfaceMarks storage;
-    const auto marks=visualMarks(std::span(damage.scars).first(damage.scarCount),storage,fitment_,carSpec(car_));
+    const auto scars=std::span(damage.scars).first(damage.scarCount);
     const V3 origin{0,0,carSpec(car_).massCenter()};
+    // Lamp strips query many endpoints after draw. A different instance
+    // or a light-only pass may have no matching projection.
+    if (skin_.matches(scars))
+        return gfx::deformSurfacePoint(point+origin,std::span(skin_.marks).first(skin_.used))-origin;
+    SurfaceMarks storage;
+    const auto marks=visualMarks(scars,storage,fitment_,carSpec(car_));
     return gfx::deformSurfacePoint(point+origin,marks)-origin;
 }
 Color VehicleArt::headlightTint() const {

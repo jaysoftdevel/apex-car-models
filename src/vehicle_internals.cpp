@@ -116,6 +116,11 @@ std::vector<V3> outline(std::span<const V3> samples,V3 center,V3 extents) {
     return rim;
 }
 
+CrashPart engineCover(const CarSpec& car) {
+    const bool front=car.stats?car.stats->position=="front" || car.stats->position=="dual":car.frontWeight>=.49f;
+    return front?CrashPart::Hood:CrashPart::RearDeck;
+}
+
 std::vector<gfx::Vertex> fittedStructure(const jsd::SceneAsset& asset,const CarSpec& car,const Panel& panel,
                                          std::span<const Mat4> transforms) {
     const auto samples=panelSamples(asset,car,panel,transforms);
@@ -147,8 +152,7 @@ std::vector<gfx::Vertex> fittedStructure(const jsd::SceneAsset& asset,const CarS
     switch (panel.structure) {
     case Structure::Bay: {
         const float depth=dimensions.lower.z-panel.recess*.64f;
-        const bool front=panel.detached==CrashPart::Hood;
-        const bool powertrain=(car.frontWeight>=.49f)==front;
+        const bool powertrain=panel.detached==engineCover(car) || (car.stats && car.stats->position=="dual");
         // Twin stamped rails, strut mounts and the powertrain cover sit below the skin.
         for (const float side:{-1.f,1.f}) {
             hardware(vertices,panel,{floor.x+side*.31f*span.x,floor.y,depth-.025f},
@@ -260,10 +264,9 @@ VehicleInternals::VehicleInternals(gfx::Renderer& renderer,const CarSpec& car,co
     const bool authoredBay=std::ranges::any_of(asset.nodes,[](const auto& node) {
         return node.name=="LOD1/engine_bay" && !node.meshes.empty();
     });
-    const auto engineCover=car.frontWeight>=.49f?CrashPart::Hood:CrashPart::RearDeck;
     try {
         for (const auto& panel:panels) {
-            if (authoredBay && panel.detached==engineCover) continue;
+            if (authoredBay && panel.detached==engineCover(car)) continue;
             add(panel.detached,panel.out,fittedStructure(asset,car,panel,transforms));
         }
         for (unsigned i=0;i<4u;++i)

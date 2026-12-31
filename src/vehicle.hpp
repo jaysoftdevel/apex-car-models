@@ -151,6 +151,9 @@ struct CarSpec {
     std::string_view soundProfile;
     std::string_view selectorName;
     bool electric=false; // Stored energy and capacity use kWh for electric drive.
+    // Points into the generated, immutable per-player catalogue. Traffic and
+    // historical save slots can still rely on the built-in calibrations.
+    const glb::CarStats* stats=nullptr;
     constexpr float operatingMass(float energy) const { return mass+(electric?0.f:energy*.745f); }
     // Long-wheelbase rigids need extra articulation over crests and on bank transitions.
     constexpr float bumpTravel() const { return wheelbase>5.f?.21f:.135f; }
