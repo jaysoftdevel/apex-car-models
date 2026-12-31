@@ -635,6 +635,13 @@ void VehicleAudio::setSampleRate(unsigned rate) {
     bassSubCutoff_=jsd::audio::OnePole::coefficient(27.f,rate);
     limiter_.configure(rate);
     inverseRate_=1.f/float(rate);
+    // The clips are immutable. Recompute the fixed part of playback speed
+    // only on device changes, keeping road resampling in double precision.
+    for (unsigned i=0;i<roadEffects.size();++i)
+        roadRate_[i]=double(effect(roadEffects[i]).sampleRate)*inverseRate_;
+    skidRate_=float(effect(VehicleEffect::Skid).sampleRate)*inverseRate_;
+    brakeRate_=float(effect(VehicleEffect::Brake).sampleRate)*inverseRate_;
+    scrapeRate_=float(effect(VehicleEffect::Scrape).sampleRate)*inverseRate_;
     smoothGain_=jsd::audio::smoothing(.016f,rate);
     smoothPitch_=jsd::audio::smoothing(.024f,rate);
     smoothLoad_=jsd::audio::smoothing(.044f,rate);
@@ -673,6 +680,7 @@ void VehicleAudio::setSampleRate(unsigned rate) {
     acousticWet_=0.f;
     acousticPole_=jsd::audio::OnePole::coefficient(3000.f,rate);
     acousticBlend_=jsd::audio::smoothing(.080f,rate);
+    tunnel_.configure(rate);
     for (unsigned i=0;i<ambient_.size();++i) ambient_[i].cursor=0.0;
 }
 
@@ -745,6 +753,13 @@ void VehicleAudio::updateVehicleAudio(float dt,const VehicleAudioFrame& physics)
         const float engineBraking=car.gear!=0?
             ease(.006f,.13f,overrun)*closedThrottle*(1.f-idle):0.f;
         const bool cabin=physics.cabin && i==0;
+        if (i==0 && physics.tunnel>0.f) {
+            // Hold some resonance on overrun, but let tyre speed and engine
+            // demand bring the long concrete reflections forward under load.
+            const float speed=ease(4.f,47.f,std::sqrt(roadSpeedSquared));
+            const float drive=.48f+.25f*speed+.27f*std::max(power,.55f*engineBraking);
+            frame.tunnelSend=unit(physics.tunnel)*drive*(cabin?.55f:1.f);
+        }
         const float offThrottleGain=.38f+.13f*idle+.17f*overrun+.27f*idlePresence+.30f*engineBraking;
         const float drivingGain=rf::mix(offThrottleGain,1.08f,power)*(1.f-.12f*cut);
         const float gain=car.electric?ease(90.f,1000.f,target.rpm)*rf::mix(.14f+.31f*overrun,.66f,power):drivingGain;
@@ -1031,8 +1046,6 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
     const auto& skid=effect(VehicleEffect::Skid);
     const auto& brake=effect(VehicleEffect::Brake);
     const auto& scrape=effect(VehicleEffect::Scrape);
-    const float skidRate=float(skid.sampleRate)*inverseRate_,brakeRate=float(brake.sampleRate)*inverseRate_;
-    const float scrapeRate=float(scrape.sampleRate)*inverseRate_;
 
     const bool engineActive=(w16 || combustion || neutral || !samples.empty()) &&
         level(target.engine)+level(voice.engineGain)>audible;
@@ -1070,11 +1083,12 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
         voice.blendPower=0.f;
     }
 
-    std::array<unsigned,roadLayerCount> activeRoad{};
+    struct ActiveRoad { unsigned layer; const jsd::audio::PcmBuffer* clip; double step; };
+    std::array<ActiveRoad,roadLayerCount> activeRoad{};
     unsigned roadCount=0;
     for (unsigned i=0;i<roadEffects.size();++i) {
         if (level(target.road[i])+level(voice.road[i].gain)>audible)
-            activeRoad[roadCount++]=i;
+            activeRoad[roadCount++]={i,&effect(roadEffects[i]),roadRate_[i]};
         else voice.road[i].gain={};
     }
     const bool roadFiltered=target.roadCutoff<1.f || voice.roadCutoff<1.f;
@@ -1218,12 +1232,12 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
             if (active.skid) {
                 smooth(wheel.pitch,aim.pitch,smoothPitch_);
                 smooth(wheel.skidGain,aim.skid,smoothGain_);
-                add(output,wheel.skid.next(skid,double(skidRate)*wheel.pitch,true),wheel.skidGain);
+                add(output,wheel.skid.next(skid,double(skidRate_)*wheel.pitch,true),wheel.skidGain);
             }
             if (active.brake) {
                 smooth(wheel.brakePitch,aim.brakePitch,smoothPitch_);
                 smooth(wheel.brakeGain,aim.brake,smoothGain_);
-                add(output,wheel.brake.next(brake,double(brakeRate)*wheel.brakePitch,true),wheel.brakeGain);
+                add(output,wheel.brake.next(brake,double(brakeRate_)*wheel.brakePitch,true),wheel.brakeGain);
             }
         }
         if (roadCount) {
@@ -1231,11 +1245,10 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
             StereoGain filteredRoad{};
             auto& roadOutput=roadFiltered?filteredRoad:output;
             for (unsigned j=0;j<roadCount;++j) {
-                const auto layer=activeRoad[j];
+                const auto& [layer,clip,step]=activeRoad[j];
                 auto& road=voice.road[layer];
-                const auto& pcm=effect(roadEffects[layer]);
                 smooth(road.gain,target.road[layer],smoothLoad_);
-                add(roadOutput,road.playback.next(pcm,double(pcm.sampleRate)*inverseRate_*voice.roadPitch,true),road.gain);
+                add(roadOutput,road.playback.next(*clip,step*voice.roadPitch,true),road.gain);
             }
             if (roadFiltered) {
                 smooth(voice.roadCutoff,target.roadCutoff,smoothPitch_);
@@ -1253,9 +1266,9 @@ void VehicleAudio::mixVehicle(VehicleVoice& voice,const VehicleMixState& target,
         }
         if (scraping && scrapeActive) {
             smooth(voice.scrapeGain,target.scrape,smoothGain_);
-            add(output,voice.scrape.next(scrape,scrapeRate,true),voice.scrapeGain);
+            add(output,voice.scrape.next(scrape,scrapeRate_,true),voice.scrapeGain);
         } else if (scrapeActive && voice.scrapeRelease) {
-            add(output,voice.scrape.next(scrape,scrapeRate,true),voice.scrapeGain);
+            add(output,voice.scrape.next(scrape,scrapeRate_,true),voice.scrapeGain);
             voice.scrapeGain.left-=voice.scrapeStep.left;
             voice.scrapeGain.right-=voice.scrapeStep.right;
             if (--voice.scrapeRelease==0) voice.scrapeGain={};
@@ -1418,6 +1431,53 @@ void VehicleAudio::mixAmbient(std::span<float> stereo) noexcept {
     }
 }
 
+void VehicleAudio::TunnelReverb::configure(unsigned rate) {
+    constexpr std::array seconds{.0263f,.0347f,.0479f,.0613f};
+    for (unsigned i=0;i<delay.size();++i)
+        delay[i]=unsigned(std::lround(seconds[i]*float(rate)));
+    history.resize(std::bit_ceil(delay.back()+1u));
+    damping=jsd::audio::OnePole::coefficient(2250.f,rate);
+    rumbleCutoff=jsd::audio::OnePole::coefficient(38.f,rate);
+    attack=jsd::audio::smoothing(.045f,rate);
+    release=jsd::audio::smoothing(.115f,rate);
+    reset();
+}
+
+void VehicleAudio::TunnelReverb::reset() noexcept {
+    cursor=valid=0;
+    wet=0.f;
+    sub={};
+    damped={};
+}
+
+void VehicleAudio::TunnelReverb::mix(std::span<float> stereo,float send) noexcept {
+    if (send<audible && wet<audible) {
+        if (valid) reset();
+        return;
+    }
+    const auto mask=history.size()-1u;
+    for (std::size_t i=0;i+1u<stereo.size();i+=2u) {
+        smooth(wet,send,wet<send?attack:release);
+        const StereoGain input{stereo[i],stereo[i+1u]};
+        smooth(sub,input,rumbleCutoff);
+        const float left=input.left-sub.left,right=input.right-sub.right;
+        for (unsigned j=0;j<delay.size();++j) {
+            const float path=valid<delay[j]?0.f:history[(cursor-delay[j])&mask][j];
+            smooth(damped[j],path,damping);
+            if (std::abs(damped[j])<1.e-15f) damped[j]=0.f;
+        }
+        // Orthogonal feedback scatters the return across both channels.
+        // Each bounce loses energy and treble, leaving a short, darker tail.
+        const float halfSum=.5f*(damped[0]+damped[1]+damped[2]+damped[3]);
+        for (unsigned j=0;j<delay.size();++j)
+            history[cursor][j]=(j%2u?right:left)+.64f*(damped[j]-halfSum);
+        stereo[i]+=.22f*wet*(damped[0]+damped[2]);
+        stereo[i+1u]+=.22f*wet*(damped[1]+damped[3]);
+        cursor=(cursor+1u)&mask;
+        valid=std::min(valid+1u,mask);
+    }
+}
+
 void VehicleAudio::mixEnclosure(std::span<float> stereo) noexcept {
     if (targets_.enclosure<audible && acousticWet_<audible) {
         acousticHistoryCount_=0u;
@@ -1459,6 +1519,7 @@ void VehicleAudio::mix(std::span<float> stereo) noexcept {
         acousticHistoryCount_=0u;
         acousticLow_={};
         acousticWet_=0.f;
+        tunnel_.reset();
         for (unsigned i=0;i<voices_.size();++i) resetVoice(voices_[i],targets_.cars[i],i);
     }
     for (std::size_t i=0;i<count;++i)
@@ -1470,6 +1531,8 @@ void VehicleAudio::mix(std::span<float> stereo) noexcept {
             (level(target.engine)>audible || target.identity)) resetVoice(voice,target,i);
         mixVehicle(voice,target,stereo);
     }
+    // Only the vehicle bus feeds the tunnel. Keep cues, weather and radio dry.
+    tunnel_.mix(stereo,targets_.tunnelSend);
     mixHits(stereo);
     mixWall(stereo);
     mixPlayerHorn(stereo);

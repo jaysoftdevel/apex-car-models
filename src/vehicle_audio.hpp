@@ -107,6 +107,7 @@ struct VehicleAudioFrame {
     std::span<const RoadsideAudioPhysics> roadside{};
     float enclosure{};
     WallAudioPhysics wall{};
+    float tunnel{}; // Surveyed portal coverage, independent of nearby walls.
 };
 
 struct StereoGain { float left{},right{}; };
@@ -140,6 +141,7 @@ struct VehicleAudioSnapshot {
     unsigned playerHornProfile=~0u;
     float enclosure{};
     WallMixState wall{};
+    float tunnelSend{};
 };
 
 using AtomicVehicleState=jsd::audio::RealtimeSnapshot<VehicleAudioSnapshot>;
@@ -216,6 +218,19 @@ private:
         unsigned age{};
         std::uint32_t generation{};
     };
+    struct TunnelReverb {
+        // Four staggered paths share one ring cursor. Storage is allocated
+        // only while the device is stopped.
+        std::vector<std::array<float,4>> history;
+        std::array<unsigned,4> delay{};
+        std::array<float,4> damped{};
+        std::size_t cursor{},valid{};
+        StereoGain sub{};
+        float wet{},attack{},release{},damping{},rumbleCutoff{};
+        void configure(unsigned rate);
+        void reset() noexcept;
+        void mix(std::span<float> stereo,float send) noexcept;
+    };
     struct WallMode {
         float a{},b{},drive{};
     };
@@ -265,6 +280,8 @@ private:
     jsd::audio::OnePole ambientTone_;
     WeatherSynth weatherSynth_;
     float volume_{},rain_{},wind_{},ambienceCutoff_{};
+    std::array<double,roadLayerCount> roadRate_{};
+    float skidRate_{},brakeRate_{},scrapeRate_{};
     float inverseRate_{},smoothGain_{},smoothPitch_{},smoothLoad_{},smoothPower_{},bodyCutoff_{};
     float bassLowCutoff_{},bassSubCutoff_{};
     float airSlow_{},airFast_{},combustionDrift_{};
@@ -273,6 +290,7 @@ private:
     std::size_t acousticCursor_{},acousticHistoryCount_{};
     StereoGain acousticLow_;
     float acousticWet_{},acousticPole_{},acousticBlend_{};
+    TunnelReverb tunnel_;
     jsd::audio::StereoPeakLimiter limiter_;
     unsigned rate_=48000,releaseFrames_{},startFrames_{},bandInterval_{};
 };
