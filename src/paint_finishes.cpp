@@ -4,6 +4,7 @@
 #include <ostream>
 
 namespace relay {
+static_assert(carbonFinishCode==bodyFinishCount);
 std::ostream& writePartFinishes(std::ostream& out,const BodyStyle& style) {
     for (unsigned index=0;index<bodyPartCount;++index) {
         const auto part=static_cast<BodyPart>(index);
@@ -17,7 +18,8 @@ bool readPartFinishes(std::istream& in,BodyStyle& style) {
     for (unsigned index=0;index<finishes.size();++index) {
         const auto part=static_cast<BodyPart>(index);
         unsigned value{};
-        if (!(in>>value) || value>=bodyFinishCount || (value && (!style[part] || !bodyPartCoatable(part))))
+        if (!(in>>value) || (value>=bodyFinishCount && !(value==carbonFinishCode && carbonEligible(part))) ||
+            (value && (!style[part] || !bodyPartCoatable(part))))
             return false;
         finishes[index]=static_cast<unsigned char>(value);
     }

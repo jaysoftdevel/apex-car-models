@@ -50,8 +50,8 @@ unsigned cosmeticScore(const BodyStyle& style) {
     const auto color=paintBase(style.paint);
     unsigned score=color==factorySwatch || color==blackSwatch?0u:color;
     for (unsigned index=0;index<bodyPartCount;++index) {
-        score+=std::min(unsigned(style.options[index]),bodyOptionCount-1u);
-        if (bodyPartCoatable(BodyPart(index)))
+        score+=std::min(bodyTierFor(BodyPart(index),style.options[index]),bodyOptionCount-1u);
+        if (bodyPartCoatable(BodyPart(index)) && !style.carbon(BodyPart(index)))
             score+=std::min(unsigned(style.finishes[index]),bodyFinishCount-1u);
     }
     return score;

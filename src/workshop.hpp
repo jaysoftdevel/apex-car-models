@@ -18,8 +18,25 @@ struct BodyKit {
     std::string_view name,description;
     unsigned level{},price{};
 };
+enum class BodyMaterial : unsigned { BodyColor, Carbon, Mixed };
+inline constexpr std::array bodyAeroParts{BodyPart::FrontBumper,BodyPart::RearBumper,
+    BodyPart::Skirts,BodyPart::Wing,BodyPart::Hood,BodyPart::Flares};
 inline constexpr std::array bodyKitParts{BodyPart::Rims,BodyPart::Tint,BodyPart::Hood,
-    BodyPart::FrontBumper,BodyPart::RearBumper};
+    BodyPart::FrontBumper,BodyPart::RearBumper,BodyPart::Skirts,BodyPart::Wing,BodyPart::Flares};
+
+// Full kits are recipes over six independent slots. Changing one part
+// immediately breaks the match. Paint, wheel finish and tint stay intact.
+constexpr unsigned bodyKitChoice(BodyPart part,unsigned kit) {
+    return part==BodyPart::Hood && kit>=2u?kit+3u:kit;
+}
+inline constexpr unsigned customBodyKit=4u;
+inline unsigned installedBodyKit(const BodyStyle& look) {
+    const auto kit=look[BodyPart::FrontBumper];
+    for (auto part:bodyAeroParts)
+        if (look[part]!=bodyKitChoice(part,kit)) return customBodyKit;
+    return kit;
+}
+BodyKit originalBodyFinish(BodyPart,unsigned option);
 std::string_view bodyPartName(BodyPart);
 BodyKit bodyKit(BodyPart,unsigned option);
 unsigned bodyUpgradeUnlockLevel(BodyPart,unsigned option);

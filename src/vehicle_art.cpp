@@ -1,4 +1,5 @@
 #include "vehicle_art.hpp"
+#include "body_pack_asset.hpp"
 #include "vehicle/contact_skin.hpp"
 #include "installed_finishes.hpp"
 #include "vehicle_shadow.hpp"
@@ -14,6 +15,11 @@
 #include <unordered_map>
 
 namespace relay {
+bool bodyPackAvailable(CarClass car) { return body_pack::available(car); }
+std::optional<BodyPackBounds> bodyPackBounds(CarClass car,BodyPart slot,unsigned variant) {
+    return body_pack::bounds(car,slot,variant);
+}
+
 namespace {
 constexpr uint64_t parkedObject=1ull<<44;
 constexpr unsigned firstLamp=unsigned(CrashPart::LeftHeadlight);
@@ -77,6 +83,7 @@ jsd::SceneAsset loadVehicleAsset(CarClass car) {
     // A player's registration belongs to their profile, independent of the catalog.
     constexpr unsigned playerPlateSeed=30u;
     scene_detail::finishRegistration(asset,playableCar(car)?playerPlateSeed:unsigned(car));
+    body_pack::attach(asset,car);
     return asset;
 }
 Mat4 turn(V3 axis,float angle) {
@@ -148,6 +155,75 @@ bool brittleSurface(const gfx::Material& material,std::string_view name) {
 
 }
 
+// One mipmapped set per resident vehicle, shared by every carbon part,
+// variant and instance. No mesh copies or uploads when changing finishes.
+struct VehicleArt::CarbonFinish {
+    static constexpr int edge=64;
+    struct Weave {
+        std::array<unsigned char,edge*edge*4> color{},normal{},orm{};
+
+        Weave() {
+            // Four tows by four, each crossing over two and under two.
+            // Yarn relief is underneath the clear resin, not geometry.
+            std::array<float,edge*edge> height{};
+            const auto byte=[](float v) { return static_cast<unsigned char>(rf::clamp(v)*255.f+.5f); };
+            for (int y=0;y<edge;++y) for (int x=0;x<edge;++x) {
+                constexpr int pitch=edge/4;
+                const int i=y*edge+x;
+                const int phase=(x/pitch+y/pitch)%4;
+                const bool warp=phase<2;
+                const auto local=[](int t) { return (float(t%pitch)+.5f)/float(pitch); };
+                const float across=local(warp?x:y),along=local(warp?y:x);
+                const float crown=std::sin(rf::pi*across);
+                const float bridge=std::sin(.5f*rf::pi*(float(phase%2)+along));
+                const float strand=std::cos(10.f*rf::pi*across);
+                const float light=(warp?.56f:.38f)+.12f*crown+.13f*bridge+.034f*strand;
+                height[i]=.6f*crown+.4f*bridge+.026f*strand;
+                const auto k=i*4;
+                color[k]=color[k+1]=color[k+2]=byte(light);
+                orm[k]=byte(.86f+.14f*crown);
+                orm[k+1]=byte((warp?.8f:.97f)-.15f*bridge);
+                orm[k+2]=byte(.87f+.13f*bridge);
+                color[k+3]=orm[k+3]=255;
+            }
+            const auto h=[&](int x,int y) { return height[(y+edge)%edge*edge+(x+edge)%edge]; };
+            for (int y=0;y<edge;++y) for (int x=0;x<edge;++x) {
+                const auto n=rf::normalized(V3{h(x-1,y)-h(x+1,y),h(x,y-1)-h(x,y+1),1.f});
+                const auto k=(y*edge+x)*4;
+                normal[k]=byte(.5f+.5f*n.x);
+                normal[k+1]=byte(.5f+.5f*n.y);
+                normal[k+2]=byte(.5f+.5f*n.z);
+                normal[k+3]=255;
+            }
+        }
+    };
+
+    gfx::Renderer& renderer;
+    gfx::Material surface;
+    explicit CarbonFinish(gfx::Renderer& target):renderer(target) {}
+    void upload() {
+        static const Weave weave;
+        const auto make=[&](auto& id,const auto& bytes,bool srgb) {
+            jsd::RigidUpload::run([&]{ id=renderer.createTexture(edge,edge,bytes,srgb); });
+        };
+        make(surface.albedoTexture,weave.color,true);
+        make(surface.normalTexture,weave.normal,false);
+        make(surface.ormTexture,weave.orm,false);
+        surface.albedo={.048f,.053f,.061f,1.f};
+        surface.clearcoat=.88f;
+        surface.clearcoatRoughness=.165f;
+        surface.metallic=.38f;
+        surface.roughness=.407f;
+        surface.normalScale=.38f;
+        surface.textureScale=62.5f; // 16 mm tile in local, metre-scaled UVs.
+    }
+    ~CarbonFinish() {
+        for (auto id:{surface.albedoTexture,surface.normalTexture,surface.ormTexture})
+            if (id.value)
+                jsd::RigidUpload::run([&]{ renderer.destroyTexture(id); },jsd::RigidUpload::Kind::Release);
+    }
+};
+
 VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car)
     : VehicleArt(renderer,car,loadVehicleAsset(car)) {}
 
@@ -174,6 +250,23 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
         const std::string_view name=source.nodeName;
         if (name==vehicle_shadow::shellNode) { shellCaster_=source.mesh; continue; }
         if (name==vehicle_shadow::tyreNode) { tyreCaster_=source.mesh; continue; }
+        if (name.starts_with(body_pack::prefix)) {
+            // Resident chassis extensions share one upload across the three
+            // LODs. A choice is evaluated per instance, never on the asset.
+            const auto key=body_pack::choice(name.substr(body_pack::prefix.size()));
+            Part part;
+            part.gpu=&source;
+            part.inspectionMesh=source.continuation?lods_[0].back().inspectionMesh:source.mesh;
+            part.id=ids.try_emplace(source.nodeName,static_cast<uint32_t>(ids.size())).first->second;
+            part.identity=true;
+            part.damageSpace=0u;
+            part.slot=key.part;
+            part.variant=key.variant;
+            part.panel=key.panel;
+            for (auto& level:lods_) level.push_back(part);
+            hasBodyPack_=true;
+            continue;
+        }
         if (name.size()<6 || !name.starts_with("LOD") || name[3]<'0' || name[3]>'2' || name[4]!='/')
             throw std::runtime_error("Invalid vehicle GLB part name: "+source.nodeName);
         const auto level=unsigned(name[3]-'0');
@@ -236,6 +329,10 @@ VehicleArt::VehicleArt(gfx::Renderer& renderer,CarClass car,jsd::SceneAsset asse
             part.damageSpace=static_cast<unsigned>(existing-chassisToPart_.begin());
             if (existing==chassisToPart_.end()) chassisToPart_.push_back(inverse);
         }
+    }
+    if (hasBodyPack_) {
+        carbon_=std::make_unique<CarbonFinish>(renderer_);
+        carbon_->upload();
     }
     for (unsigned level=0;level<vehicleMeshLods;++level) {
         if (!std::ranges::all_of(core[level],[](bool present) { return present; }))
@@ -355,14 +452,32 @@ gfx::Material VehicleArt::finish(const Part& part,const VehicleLook& look,float 
     material.castLocalShadow=false;
     material.surfaceWorld=false;
     const bool generated=activeGlbCar(car_);
-    if (generated && (name=="Satin exterior" || name=="Tyre")) {
+    if (part.variant && name.starts_with("Paint") && look.style.carbon(part.slot)) {
+        // Carbon replaces only the selected skin. Keep bolts, intake
+        // recesses, exhausts and the other panels on their own materials.
+        auto fiber=carbon_->surface;
+        fiber.doubleSided=material.doubleSided;
+        fiber.surfaceWorld=false;
+        fiber.castLocalShadow=false;
+        vehicle_material::carbon(fiber,look.wetness,look.dirt);
+        return fiber;
+    } else if (generated && (name=="Satin exterior" || name=="Tyre")) {
         // An imported atlas can contain glass, paint, tread and the rim together.
         // Leave the authored albedo, normal and metallic/roughness response intact.
         material.wetness=rf::clamp(look.wetness);
         material.dust=rf::clamp(look.dirt);
     } else if (name.starts_with("Paint")) {
-        const auto pigment=vehicle_material::bodyPigment(name);
-        vehicle_material::installedPaint(material,look.paint,look.style,part.panel,look.wetness,look.dirt,pigment,!look.npc);
+        auto pigment=vehicle_material::bodyPigment(name);
+        auto color=look.paint;
+        // A body pack reuses the actual shell material, so its paint,
+        // refinish mask, flakes, coat, wetness and dirt follow the body.
+        // Older cars with no tagged panel retain their factory swatch.
+        if (part.variant && !pigment.imported && paintBase(look.style.paint)==factorySwatch)
+            color=material.albedo;
+        // The original painted-trim options use these same saved IDs. Their
+        // legacy shading is only for cars without fitted geometry.
+        const auto panel=hasBodyPack_?CrashPart::Count:part.panel;
+        vehicle_material::installedPaint(material,color,look.style,panel,look.wetness,look.dirt,pigment,!look.npc);
         if (look.npc) vehicle_material::npcLacquer(material);
     } else if (name=="Satin alloy" || name=="Chrome") {
         const bool brushed=name=="Satin alloy";
@@ -720,6 +835,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
     while (!remaining.empty()) {
         const auto primitive=takePrimitive(remaining);
         const auto& part=primitive.front();
+        if (!part.selected(look.style)) continue;
         if (part.speedPlace>=0) {
             const unsigned place=digitPlace[unsigned(part.speedPlace)];
             if (place>1 && speed<place) continue;
@@ -738,7 +854,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
         gfx::Draw draw;
         draw.material=finish(part,look,lamp);
         const auto& name=part.gpu->materialName;
-        const bool appendage=hero && (group=="wing" || group=="wing_strut" || group.starts_with("mirror"));
+        const bool appendage=part.variant || (hero && (group=="wing" || group=="wing_strut" || group.starts_with("mirror")));
         // The hull generator excludes these silhouettes. Let them follow
         // their animated poses without casting a second copy of the body.
         if (part.corner>=0?stable:(solidBody && !appendage)) draw.material.castShadow=false;
@@ -782,7 +898,7 @@ unsigned VehicleArt::draw(const Mat4& pose,const VehicleLook& requestedLook,std:
             const float amount=group=="speedometer"?look.speed/profile.speedometerTop:look.rpm/8000.f;
             draw.modelMatrix=*draw.modelMatrix*turn({0,0,1},rf::pi*(-.25f+1.5f*rf::clamp(amount)));
         }
-        const bool exterior=group=="body" || group=="window_roof" || part.panel!=CrashPart::Count;
+        const bool exterior=part.variant || group=="body" || group=="window_roof" || part.panel!=CrashPart::Count;
         const auto partDamage=exterior?partMarks(part,marks,marksBySpace):partMarks(part,interior,interiorSpaces);
         draw.surfaceDamage={partDamage,partDamage.value!=0u && brittleSurface(draw.material,part.gpu->materialName)};
         submitPrimitive(draw,primitive,objectId);
@@ -836,7 +952,7 @@ void VehicleArt::fragment(const Mat4& pose,CrashPart panel,V3 pivot,std::span<co
     while (!remaining.empty()) {
         const auto primitive=takePrimitive(remaining);
         const auto& part=primitive.front();
-        if (part.panel!=panel || (part.corner>=0 && !part.rotates)) continue;
+        if (!part.selected(style) || part.panel!=panel || (part.corner>=0 && !part.rotates)) continue;
         gfx::Draw draw;
         draw.material=finish(part,look,0.f);
         draw.modelMatrix=(wheel || part.identity)?chassis:chassis*part.gpu->transform;

@@ -48,7 +48,7 @@ constexpr std::array<std::array<unsigned,3>,upgradePartCount> performanceLevels{
 }};
 using BodyKits=std::array<BodyKit,bodyOptionCount>;
 constexpr BodyKit factoryBody{"Factory finish","Restore the original finish for this part.",1,0};
-constexpr std::array<BodyKits,bodyKitParts.size()> bodyKits{{
+constexpr std::array<BodyKits,5> legacyFinishes{{
     {{factoryBody,
         {"Graphite powder coat","A durable satin finish for the existing wheel hubs and spokes.",1,240},
         {"Brushed silver alloy","A brushed face and clear protective coat on the original rims.",6,580},
@@ -207,17 +207,56 @@ std::string_view bodyPartName(BodyPart part) {
     switch (part) {
     case BodyPart::Rims: return "Wheel finish";
     case BodyPart::Tint: return "Window film";
-    case BodyPart::Hood: return "Hood inset";
+    case BodyPart::Hood: return "Hood";
     case BodyPart::FrontBumper: return "Front bumper";
     case BodyPart::RearBumper: return "Rear bumper";
+    case BodyPart::Skirts: return "Side skirts";
+    case BodyPart::Wing: return "Rear wing";
+    case BodyPart::Flares: return "Wheel arches";
     default: return {};
     }
 }
 
-BodyKit bodyKit(BodyPart part,unsigned option) {
+BodyKit originalBodyFinish(BodyPart part,unsigned option) {
     const auto category=std::ranges::find(bodyKitParts,part);
-    return category!=bodyKitParts.end() && option<bodyOptionCount?
-        bodyKits[category-bodyKitParts.begin()][option]:BodyKit{};
+    const auto index=std::size_t(category-bodyKitParts.begin());
+    return index<legacyFinishes.size() && option<bodyOptionCount ?
+        legacyFinishes[index][option]:BodyKit{};
+}
+
+BodyKit bodyKit(BodyPart part,unsigned option) {
+    if (part==BodyPart::Rims || part==BodyPart::Tint) return originalBodyFinish(part,option);
+    const auto found=std::ranges::find(bodyAeroParts,part);
+    if (found==bodyAeroParts.end() || option>=bodyOptionsFor(part)) return {};
+    if (!option) return {"Factory","Restore this area to its standard shape.",1,0};
+    constexpr std::array<std::array<BodyKit,3>,bodyAeroParts.size()> parts{{
+        {{{"Street","A contoured chin spoiler follows the lower bumper.",5,340},
+          {"Sport","A low splitter extends the leading edge.",12,680},
+          {"Circuit","A deep splitter adds vertical fences at the corners.",18,1080}}},
+        {{{"Street","A shaped rear valance extends the bumper downwards.",5,340},
+          {"Sport","Raised strakes divide the lower diffuser.",13,680},
+          {"Circuit","A deep diffuser divides airflow into channels.",19,1080}}},
+        {{{"Street","Shaped extensions follow both sills.",2,280},
+          {"Sport","Broad blades run between the wheel arches.",7,610},
+          {"Circuit","Raised end fins frame both sill blades.",14,1070}}},
+        {{{"Street","A low swept lip finishes the rear edge.",3,390},
+          {"Sport","A single raised aerofoil spans the tail.",9,940},
+          {"Circuit","Two stacked wing elements sit above the tail.",16,1860}}},
+        {{{"Street","A contoured hood follows the front body lines.",4,310},
+          {"Sport","A sculpted closed hood follows the front fenders.",11,670},
+          {"Circuit","A raised center section shapes the closed hood.",17,1100}}},
+        {{{"Street","Slim extensions trace all four wheel openings.",2,320},
+          {"Sport","Wider arch lips accent the wheel shoulders.",8,735},
+          {"Circuit","Wide arches with exposed fasteners at each wheel.",15,1430}}}
+    }};
+    if (option>=4u) {
+        constexpr std::array<BodyKit,3> intakes{{
+            {"Street intake","A raised intake sits on the contoured hood.",4,420},
+            {"Sport intake","A ducted opening accents the sport hood.",11,850},
+            {"Circuit intake","A deep air inlet with competition trim.",17,1380}}};
+        return intakes[option-4u];
+    }
+    return parts[std::size_t(found-bodyAeroParts.begin())][option-1u];
 }
 
 unsigned bodyUpgradeUnlockLevel(BodyPart part,unsigned option) {
@@ -226,7 +265,7 @@ unsigned bodyUpgradeUnlockLevel(BodyPart part,unsigned option) {
 }
 
 bool BodyProgress::has(BodyPart part,unsigned option) const {
-    return unsigned(part)<bodyPartCount && option<bodyOptionCount && (owned[unsigned(part)]&(1u<<option))!=0;
+    return unsigned(part)<bodyPartCount && option<bodyOptionsFor(part) && (owned[unsigned(part)]&(1u<<option))!=0;
 }
 
 bool BodyProgress::canApply(BodyPart part,unsigned option,unsigned level) const {
@@ -236,6 +275,7 @@ bool BodyProgress::canApply(BodyPart part,unsigned option,unsigned level) const 
 bool BodyProgress::apply(BodyPart part,unsigned option,unsigned level) {
     if (!canApply(part,option,level)) return false;
     installed.options[unsigned(part)]=static_cast<unsigned char>(option);
+    if (!option) installed.finishes[unsigned(part)]=0;
     owned[unsigned(part)]|=static_cast<unsigned char>(1u<<option);
     return true;
 }

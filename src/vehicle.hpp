@@ -182,8 +182,24 @@ enum class BodyPart : unsigned {
 inline constexpr unsigned originalBodyPartCount=11;
 inline constexpr unsigned bodyPartCount=unsigned(BodyPart::Count);
 inline constexpr unsigned bodyOptionCount=4;
+// Leave all existing slots and factory IDs fixed. Hood 4..6 are intake
+// versions of 1..3 and share the corresponding workshop grade.
+constexpr unsigned bodyOptionsFor(BodyPart part) {
+    return part==BodyPart::Hood?7u:bodyOptionCount;
+}
+constexpr unsigned bodyTierFor(BodyPart part,unsigned choice) {
+    return part==BodyPart::Hood && choice>=4u && choice<=6u?choice-3u:choice;
+}
+static_assert(bodyOptionsFor(BodyPart::Hood)<=8u); // one byte for the purchase mask
 constexpr bool bodyPartCoatable(BodyPart part) {
     return unsigned(part)<bodyPartCount && part!=BodyPart::Tint && part!=BodyPart::Underglow;
+}
+// Retain the single-byte part finish field used by all three save formats.
+// 0..9 are the old supplier, factory and color IDs. 10 is woven carbon.
+inline constexpr unsigned carbonFinishCode=10u;
+constexpr bool carbonEligible(BodyPart part) {
+    return part==BodyPart::FrontBumper || part==BodyPart::RearBumper || part==BodyPart::Skirts ||
+           part==BodyPart::Wing || part==BodyPart::Hood || part==BodyPart::Flares;
 }
 struct BodyStyle {
     std::array<unsigned char,bodyPartCount> options{};
@@ -191,6 +207,13 @@ struct BodyStyle {
     std::array<unsigned char,bodyPartCount> finishes{};
     unsigned operator[](BodyPart part) const { return options[unsigned(part)]; }
     unsigned finish(BodyPart part) const { return finishes[unsigned(part)]; }
+    bool carbon(BodyPart part) const {
+        return carbonEligible(part) && (*this)[part]!=0u && finish(part)==carbonFinishCode;
+    }
+    void setCarbon(BodyPart part,bool value) {
+        if (carbonEligible(part)) finishes[unsigned(part)]=static_cast<unsigned char>(
+            value && (*this)[part]?carbonFinishCode:0u);
+    }
     void retainPaint() { options={}; finishes={}; }
     bool operator==(const BodyStyle&) const=default;
 };

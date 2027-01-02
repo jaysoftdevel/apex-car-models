@@ -84,6 +84,9 @@ private:
         uint32_t id{};
         std::optional<unsigned> damageSpace;
         vehicle_material::OpticalSurface optics=vehicle_material::OpticalSurface::Solid;
+        BodyPart slot=BodyPart::Count;
+        unsigned variant{};
+        bool selected(const BodyStyle& look) const { return !variant || look[slot]==variant; }
     };
     // Only model-space data is reusable. The draw-local GPU IDs below are
     // reset for each instance, even when two cars have identical damage.
@@ -113,6 +116,9 @@ private:
     jsd::GpuRigidModel model_;
     gfx::MeshId shellCaster_{},tyreCaster_{};
     std::array<std::vector<Part>,vehicleMeshLods> lods_;
+    struct CarbonFinish;
+    std::unique_ptr<CarbonFinish> carbon_;
+    bool hasBodyPack_{};
     std::vector<Mat4> chassisToPart_{Mat4::identity()};
     unsigned internalIdBase_{};
 };
